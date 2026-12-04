@@ -154,6 +154,15 @@ export function determineTargetFormat(userAgent, searchParams) {
 }
 
 /**
+ * 判断客户端是否为 iOS/macOS Stash（兼容性与 Mihomo/Meta 存在部分语法差异）
+ * @param {string} userAgent
+ * @returns {boolean}
+ */
+export function isStashClient(userAgent) {
+    return /stash/i.test(String(userAgent || ''));
+}
+
+/**
  * 判断是否为 Mihomo (Clash Meta) 核心或兼容核心
  * 用于启用 Meta 专用语法（如 dialer-proxy）
  * @param {string} userAgent

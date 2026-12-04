@@ -239,8 +239,64 @@ export function isExplicitDnsBlock(override) {
     );
 }
 
+const STASH_UNSUPPORTED_DNS_KEYS = [
+    'listen',
+    'respect-rules',
+    'direct-nameserver',
+    'direct-nameserver-follow-policy',
+    'cache-algorithm',
+    'fake-ip-filter-mode',
+    'fake-ip-range6',
+];
+
+function hasProxyGroupTag(entry) {
+    const raw = String(entry || '').trim();
+    return raw.includes('#') && !/#h3=true$/i.test(raw);
+}
+
+/**
+ * 清理 Stash 5.0 不支持的 Mihomo 专有 DNS 字段，并剔除 DoH URL 末尾的 #策略组 后缀
+ * （Stash DoH 仅认 #h3=true，带 #策略组 会导致解析报错或直连境外 DoH 超时）。
+ */
+export function sanitizeDnsForStash(dnsConfig) {
+    if (!isObject(dnsConfig)) return dnsConfig;
+    const sanitized = clone(dnsConfig);
+
+    for (const key of STASH_UNSUPPORTED_DNS_KEYS) {
+        delete sanitized[key];
+    }
+
+    if (Array.isArray(sanitized.nameserver) && sanitized.nameserver.some(hasProxyGroupTag)) {
+        sanitized.nameserver = [...DEFAULT_DNS_POLICY.domesticEncrypted];
+    }
+
+    if (isObject(sanitized['nameserver-policy'])) {
+        for (const [domainKey, policyVal] of Object.entries(sanitized['nameserver-policy'])) {
+            const entries = Array.isArray(policyVal) ? policyVal : [policyVal];
+            if (entries.some(hasProxyGroupTag)) {
+                delete sanitized['nameserver-policy'][domainKey];
+            }
+        }
+    }
+
+    if (Array.isArray(sanitized.fallback)) {
+        const filteredFallback = sanitized.fallback.filter((entry) => !hasProxyGroupTag(entry));
+        if (filteredFallback.length > 0) {
+            sanitized.fallback = filteredFallback;
+        } else {
+            delete sanitized.fallback;
+            delete sanitized['fallback-filter'];
+        }
+    }
+
+    return sanitized;
+}
+
 export function resolveSafeDnsConfig(raw, options = {}) {
     const rawOverride = parseOverride(raw);
+    const finalizeDns = (dnsObj) =>
+        options.isStash === true ? sanitizeDnsForStash(dnsObj) : dnsObj;
+
     if (isExplicitDnsBlock(rawOverride)) {
         const explicit = clone(rawOverride);
         // 用户显式 DNS 块原样保留，只补上缺失的监听地址；写 listen: '' 可以主动关掉。
@@ -250,7 +306,7 @@ export function resolveSafeDnsConfig(raw, options = {}) {
         if (explicit.ipv6 === true && explicit['fake-ip-range6'] === undefined) {
             explicit['fake-ip-range6'] = IPV6_FAKE_RANGE6;
         }
-        return explicit;
+        return finalizeDns(explicit);
     }
 
     const policy = resolveDnsPolicy(raw, options);
@@ -317,7 +373,7 @@ export function resolveSafeDnsConfig(raw, options = {}) {
     }
     dns['enhanced-mode'] = 'fake-ip';
     dns['respect-rules'] = true;
-    return dns;
+    return finalizeDns(dns);
 }
 
 /**

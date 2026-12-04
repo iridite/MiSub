@@ -211,6 +211,7 @@ export function parseIniTemplate(templateText, options = {}) {
             // 仅作为元数据打包进 TemplateModel，供未来动态模板扩展使用。
             ruleLevel: options.ruleLevel || 'std',
             isMeta: Boolean(options.isMeta),
+            isStash: Boolean(options.isStash),
         },
         proxies: options.proxies || [],
         groups,

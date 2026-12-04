@@ -246,15 +246,20 @@ export function renderClashFromTemplateModel(model) {
 
     const customDnsOverride = normalizedModel.settings?.customDnsOverride;
     const ipv6Enabled = resolveIpv6Flag(customDnsOverride);
+    const isStash = Boolean(normalizedModel.meta?.isStash);
     const config = {
         'mixed-port': 7890,
         'allow-lan': false,
         'bind-address': '127.0.0.1',
         ipv6: ipv6Enabled,
-        // 同域名多 IP（IPv4/IPv6 双栈、CDN 多 A 记录）并行拨号，避免串行超时叠加。
-        'tcp-concurrent': true,
-        // url-test 延迟只算握手与首字节，不把 TLS/握手差异算进排名，节点排序才是可比的。
-        'unified-delay': true,
+        ...(isStash
+            ? {}
+            : {
+                  // 同域名多 IP（IPv4/IPv6 双栈、CDN 多 A 记录）并行拨号，避免串行超时叠加。
+                  'tcp-concurrent': true,
+                  // url-test 延迟只算握手与首字节，不把 TLS/握手差异算进排名，节点排序才是可比的。
+                  'unified-delay': true,
+              }),
         mode: 'rule',
         'log-level': 'info',
         'external-controller': '127.0.0.1:9090',
@@ -262,6 +267,7 @@ export function renderClashFromTemplateModel(model) {
             mode: normalizedModel.settings?.dnsMode,
             proxyGroup: DNS_PROXY_GROUP,
             ipv6: ipv6Enabled,
+            isStash,
         }),
         proxies: normalizedModel.proxies.map(stripInternalProxyFields),
         'proxy-groups': normalizedModel.groups
@@ -302,7 +308,7 @@ export function renderClashFromTemplateModel(model) {
 
     // 私网直连与域名还原是模板无法取消的不变量，只在生成出口统一加。
     const hardenedConfig = applyClashHardening(config, {
-        enableSniffer: Boolean(normalizedModel.meta?.isMeta),
+        enableSniffer: Boolean(normalizedModel.meta?.isMeta) && !isStash,
     });
 
     let yamlStr = yaml.dump(hardenedConfig, {
@@ -313,5 +319,13 @@ export function renderClashFromTemplateModel(model) {
         forceQuotes: false,
     });
     yamlStr = clashFix(yamlStr);
+    // Stash 通过首行 #SUBSCRIBED <url> 启用托管配置自动更新
+    if (
+        isStash &&
+        normalizedModel.settings?.managedConfigUrl &&
+        String(normalizedModel.settings.managedConfigUrl).trim()
+    ) {
+        yamlStr = `#SUBSCRIBED ${normalizedModel.settings.managedConfigUrl}\n${yamlStr}`;
+    }
     return yamlStr;
 }

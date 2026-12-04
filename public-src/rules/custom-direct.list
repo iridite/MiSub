@@ -6,8 +6,24 @@
 DOMAIN-SUFFIX,slarker.me
 DOMAIN-SUFFIX,nekorect.eu.org
 
-# 字节语音识别（豆包输入法）须走国内，详见 docs/OPERATIONS.md「豆包输入法与字节语音服务」
+# 字节语音识别（豆包输入法）须走国内，且 TTNet TNC 调度与 MSSDK 鉴权不能被广告库拦截
+# 保留 pc-mon/log/log-klink.zijieapi.com 等遥测打点继续由广告库拦截
 DOMAIN-SUFFIX,snssdk.com
+DOMAIN-SUFFIX,doubao.com
+DOMAIN-SUFFIX,doubaocdn.com
+DOMAIN,speech.bytedance.com
+DOMAIN,mssdk.bytedance.com
+DOMAIN,mssdk.zijieapi.com
+DOMAIN,tnc0-aliec2.zijieapi.com
+DOMAIN,tnc0-alisc1.zijieapi.com
+DOMAIN,tnc0-bjlgy.zijieapi.com
+DOMAIN,tnc3-bjlgy.zijieapi.com
+DOMAIN,tnc3-aliec2.bytedance.com
+DOMAIN,tnc3-alisc1.bytedance.com
+DOMAIN,tnc3-bjlgy.bytedance.com
+DOMAIN,tnc3-aliec2.toutiaoapi.com
+DOMAIN,tnc3-alisc1.toutiaoapi.com
+DOMAIN,tnc3-bjlgy.toutiaoapi.com
 
 # 微信：cn.mrs 未收录 wechatpay.cn / weixin.qq.com.cn；gvideo.qpic.cn、weixinbridge.com 会被广告库命中
 DOMAIN-SUFFIX,wechatpay.cn

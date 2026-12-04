@@ -6,7 +6,7 @@
 
 import { isVirtualInfoProxy, urlsToClashProxies } from '../../utils/url-to-clash.js';
 import { getUniqueName } from './name-utils.js';
-import { isMetaCore } from './user-agent-utils.js';
+import { isMetaCore, isStashClient } from './user-agent-utils.js';
 import { DNS_PROXY_GROUP, resolveIpv6Flag, resolveSafeDnsConfig } from './safe-dns.js';
 import { applyClashHardening } from './clash-hardening.js';
 import {
@@ -149,7 +149,7 @@ export function generateBuiltinClashConfig(nodeList, options = {}) {
         Boolean(options.isMeta) || isMetaCore(userAgent, options.searchParams);
     const isHiddifyClient = hiddifyCompatible || /hiddify/i.test(userAgent || '');
     // Stash 通过 #SUBSCRIBED <url> 注释行识别订阅地址以支持自动更新
-    const isStashClient = /stash/i.test(userAgent || '');
+    const isStashClientFlag = Boolean(options.isStash) || isStashClient(userAgent);
 
     // 解析节点 URL 列表（先清理控制字符）。
     const cleanedNodeList = cleanControlChars(nodeList);
@@ -221,6 +221,7 @@ export function generateBuiltinClashConfig(nodeList, options = {}) {
             mode: options.dnsMode,
             proxyGroup: DNS_PROXY_GROUP,
             subscriptionDnsPolicies: options.subscriptionDnsPolicies || [],
+            isStash: isStashClientFlag,
         });
 
         const ipv6Enabled = resolveIpv6Flag(options.customDnsOverride || '');
@@ -229,8 +230,12 @@ export function generateBuiltinClashConfig(nodeList, options = {}) {
             'allow-lan': false,
             'bind-address': '127.0.0.1',
             ipv6: ipv6Enabled,
-            'tcp-concurrent': true,
-            'unified-delay': true,
+            ...(isStashClientFlag
+                ? {}
+                : {
+                      'tcp-concurrent': true,
+                      'unified-delay': true,
+                  }),
             mode: 'rule',
             'log-level': 'info',
             'external-controller': '127.0.0.1:9090',
@@ -251,7 +256,7 @@ export function generateBuiltinClashConfig(nodeList, options = {}) {
         // 私网直连与域名还原是内置规则无法取消的不变量，只在生成出口统一加。
         // Hiddify 的 Clash 解析器只认纯 MATCH，保持既有降级不改。
         const hardenedConfig = applyClashHardening(config, {
-            enableSniffer: enableMihomoSyntax,
+            enableSniffer: enableMihomoSyntax && !isStashClientFlag,
             enablePrivateRules: !isHiddifyClient,
         });
 
@@ -264,7 +269,11 @@ export function generateBuiltinClashConfig(nodeList, options = {}) {
         });
 
         // Stash 首行输出 #SUBSCRIBED <订阅 URL> 以启用订阅自动更新
-        if (isStashClient && options.managedConfigUrl && String(options.managedConfigUrl).trim()) {
+        if (
+            isStashClientFlag &&
+            options.managedConfigUrl &&
+            String(options.managedConfigUrl).trim()
+        ) {
             yamlStr = `#SUBSCRIBED ${options.managedConfigUrl}\n${yamlStr}`;
         }
 

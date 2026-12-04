@@ -167,7 +167,12 @@ function expandMagicPlaceholders(model) {
     const regionNames = Array.from(
         new Set(
             model.groups
-                .filter((g) => g.type === 'url-test' && !g.name.includes('自动'))
+                .filter(
+                    (g) =>
+                        (g.type === 'url-test' || g.type === 'fallback') &&
+                        !g.name.includes('自动') &&
+                        !g.name.includes('故障转移')
+                )
                 .map((g) => g.name)
         )
     );
