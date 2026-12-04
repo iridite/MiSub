@@ -30,6 +30,10 @@ DOMAIN-SUFFIX,wechatpay.cn
 DOMAIN-SUFFIX,weixin.qq.com.cn
 DOMAIN-SUFFIX,weixinbridge.com
 DOMAIN-SUFFIX,dns.weixin.qq.com
+DOMAIN,aedns.weixin.qq.com
+DOMAIN,wxsnsdythumb.wxs.qq.com
+DOMAIN,wxa.wxs.qq.com
+DOMAIN,safebrowsing.urlsec.qq.com
 
 # 微信读书对象存储：217h 与手机端轻量库都把它当追踪器拦截（占本机拦截量的 23%），用户要求放行
 DOMAIN-SUFFIX,oss.weread.qq.com
@@ -37,3 +41,7 @@ DOMAIN-SUFFIX,oss.weread.qq.com
 # 微信头像/图片：原 wechat.mrs 中未被 cn.mrs 覆盖的两条（该集合已合并进本文件，模板不再单列）
 DOMAIN-SUFFIX,qlogo.cn
 DOMAIN-SUFFIX,qpic.cn
+
+# STUN/TURN NAT 穿透探测须走本机直连（fake-ip-filter 仅管 DNS，路由不直连仍会落入海外代理废掉 P2P 打洞）
+DST-PORT,3478
+DST-PORT,19302
