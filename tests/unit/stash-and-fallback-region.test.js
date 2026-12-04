@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import yaml from 'js-yaml';
 import { renderClashFromIniTemplate } from '../../functions/modules/subscription/template-pipeline.js';
+import { ProcessorService } from '../../functions/services/processor-service.js';
 
 const SAMPLE_NODE_LIST = [
     'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.1:443#🇯🇵Japan 01',
@@ -145,5 +146,49 @@ describe('fallback regional expansion and Stash output sanitization', () => {
         expect(parsed.dns['nameserver-policy']['geosite:geolocation-!cn']).toEqual([
             'https://1.1.1.1/dns-query#🚀 节点选择',
         ]);
+    });
+
+    it('forwards isStash through ProcessorService.renderOutput for custom INI templates', async () => {
+        const subUrl = 'https://misub.nekorect.eu.org/sub/group/4ad0d15c-3d46-4041-af74-2d9ff1109151';
+        const mockStorageAdapter = {
+            get: async (key) => {
+                if (key === 'misub_rule_templates_v1') {
+                    return [
+                        {
+                            id: 'mrs-cn-lite',
+                            name: 'Mobile Lite',
+                            type: 'ini',
+                            enabled: true,
+                            content: SAMPLE_INI_TEMPLATE,
+                        },
+                    ];
+                }
+                return null;
+            },
+        };
+
+        const rendered = await ProcessorService.renderOutput({
+            targetFormat: 'clash',
+            combinedNodeList: SAMPLE_NODE_LIST,
+            subName: '万人骑-移动',
+            config: { UpdateInterval: 86400 },
+            builtinOptions: {
+                isMeta: true,
+                isStash: true,
+                customDnsOverride: SAMPLE_EXPLICIT_DNS_OVERRIDE,
+            },
+            templateSource: { kind: 'custom', value: 'mrs-cn-lite' },
+            managedConfigUrl: subUrl,
+            storageAdapter: mockStorageAdapter,
+        });
+
+        expect(rendered.content.startsWith(`#SUBSCRIBED ${subUrl}\n`)).toBe(true);
+        const parsed = yaml.load(rendered.content);
+        expect(parsed.sniffer).toBeUndefined();
+        expect(parsed['tcp-concurrent']).toBeUndefined();
+        expect(parsed['unified-delay']).toBeUndefined();
+        expect(parsed.dns['respect-rules']).toBeUndefined();
+        expect(parsed.dns.listen).toBeUndefined();
+        expect(parsed.dns.nameserver.every((item) => !item.includes('#'))).toBe(true);
     });
 });

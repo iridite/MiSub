@@ -99,6 +99,7 @@ export function renderClashYamlProfileTemplate(templateText, nodeList, options =
             dns: resolveSafeDnsConfig(config.dns, {
                 mode: options.dnsMode,
                 proxyGroup: '🌐 DNS 出口',
+                isStash: Boolean(options.isStash),
             }),
             proxies,
         },
@@ -222,6 +223,7 @@ export class ProcessorService {
                     skipCertVerify: builtinOptions.skipCertVerify,
                     enableUdp: builtinOptions.enableUdp,
                     isMeta: builtinOptions.isMeta,
+                    isStash: Boolean(builtinOptions.isStash),
                     customDnsOverride: builtinOptions.customDnsOverride || '',
                     dnsMode: builtinOptions.dnsMode || 'clean',
                 };
