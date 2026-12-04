@@ -86,21 +86,34 @@ jobs:
           }
           fetch_rule private "$meta/geosite/private.mrs"
           fetch_rule apple "$meta/geosite/apple.mrs"
-          fetch_rule wechat https://raw.githubusercontent.com/Lanlan13-14/Rules/main/rules/Domain/WeChat.mrs
-          fetch_rule ads https://raw.githubusercontent.com/217heidai/adblockfilters/main/rules/adblockmihomo.mrs
-          fetch_rule ads-lite https://raw.githubusercontent.com/217heidai/adblockfilters/main/rules/adblockmihomolite.mrs
           fetch_rule cn-domain "$meta/geosite/cn.mrs"
+          fetch_rule bytedance "$meta/geosite/bytedance.mrs"
           fetch_rule foreign "$meta/geosite/geolocation-!cn.mrs"
+          fetch_rule ai "$meta/geosite/category-ai-chat-!cn.mrs"
+          fetch_rule google "$meta/geosite/google.mrs"
+          fetch_rule telegram "$meta/geosite/telegram.mrs"
           fetch_rule geoip/cn "$meta/geoip/cn.mrs"
-          # 合并规则集：AWAvenue 取官方发布的 mrs（969 条，误杀最少）；Telegram IP 取 MetaCubeX 聚合集（AI 域名已在 foreign.mrs 内）
-          fetch_rule awa https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/Filters/AWAvenue-Ads-Rule-Clash.mrs
           fetch_rule geoip/telegram "$meta/geoip/telegram.mrs"
-          # 自维护直连清单（文本，classical）：上游没有、必须直连的域名，见 public-src/rules/custom-direct.list
+          # Option 1B：移除高误杀 217heidai 与已停更/冗余仓库，统一打包 AWAvenue-Only.Ads 作为低误杀广告底座
+          awa_only=https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/Filters/AWAvenue-Ads-Rule-Clash-Only.Ads.mrs
+          fetch_rule awa "$awa_only"
+          cp public/rules/awa.mrs public/rules/ads.mrs
+          cp public/rules/awa.mrs public/rules/ads-lite.mrs
+          # 自维护不可约直连清单（文本，classical）：见 public-src/rules/custom-direct.list
           cp public-src/rules/custom-direct.list public/rules/custom-direct.list
           test -s public/rules/custom-direct.list
 
       - name: Build
         run: npm run build
+
+      - name: Sync production templates & DNS override to KV
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          MISUB_KV_ID: ${{ vars.MISUB_KV_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+          CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
+        run: node scripts/sync-production-config.mjs
 
       - name: Deploy to Cloudflare Pages
         env:

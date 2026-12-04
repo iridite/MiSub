@@ -1,0 +1,83 @@
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter-mode: blacklist
+
+  fake-ip-filter:
+    - geosite:private
+    - geosite:category-ntp
+    - geosite:cn
+    - geosite:bytedance
+    - "*.lan"
+    - "*.local"
+    - localhost
+    - "*.arpa"
+    - stun.*.*
+    - stun.*.*.*
+    - +.stun.*
+    - "*.msftconnecttest.com"
+    - "*.msftncsi.com"
+    - xbox.*.microsoft.com
+    - +.xboxlive.com
+    - time.*.com
+    - time.*.gov
+    - time.windows.com
+    - ntp.*.com
+    - +.push.apple.com
+    - jv.nekorect.eu.org
+    - dv.nekorect.eu.org
+    - "+.lan.nekorect.eu.org"
+
+  use-hosts: true
+  use-system-hosts: true
+  respect-rules: true
+
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+
+  nameserver:
+    - https://1.1.1.1/dns-query#🚀 节点选择
+    - https://8.8.8.8/dns-query#🚀 节点选择
+
+  nameserver-policy:
+    "jv.nekorect.eu.org":
+      - https://223.5.5.5/dns-query
+      - https://120.53.53.53/dns-query
+    "dv.nekorect.eu.org":
+      - https://223.5.5.5/dns-query
+      - https://120.53.53.53/dns-query
+    "+.lan.nekorect.eu.org":
+      - https://223.5.5.5/dns-query
+      - https://120.53.53.53/dns-query
+
+    "geosite:private":
+      - 223.5.5.5
+      - 119.29.29.29
+
+    "geosite:cn":
+      - https://223.5.5.5/dns-query
+      - https://223.6.6.6/dns-query
+      - https://120.53.53.53/dns-query
+
+    "geosite:geolocation-!cn":
+      - https://1.1.1.1/dns-query#🚀 节点选择
+      - https://8.8.8.8/dns-query#🚀 节点选择
+
+  proxy-server-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+    - https://223.5.5.5/dns-query
+    - https://223.6.6.6/dns-query
+    - https://120.53.53.53/dns-query
+
+  direct-nameserver:
+    - https://223.5.5.5/dns-query
+    - https://223.6.6.6/dns-query
+    - https://120.53.53.53/dns-query
+
+  direct-nameserver-follow-policy: false
+
+  cache-algorithm: arc

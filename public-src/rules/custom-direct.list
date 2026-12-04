@@ -1,47 +1,15 @@
-# 自维护直连清单：上游 MetaCubeX/AWAvenue 集合里查不到、却必须直连的域名。
-# 新增直连域名只改这一个文件，不要在规则模板里再放裸 DOMAIN-SUFFIX。
-# 顺序要求：本集合排在广告拦截集之前（AWAvenue 含 gvideo.qpic.cn、badjs.weixinbridge.com）。
+# 自维护不可约直连核（Option 1B）：只放上游 MetaCubeX 与 AWAvenue-Only.Ads 无法覆盖或无法排除的最小集。
+# 豆包/字节/常规微信已交由 MetaCubeX/bytedance.mrs + MetaCubeX/cn.mrs 与低误杀广告库自动跟踪，无需手写白名单。
 
-# 自建服务
+# 个人自建服务（上游不可能收录）
 DOMAIN-SUFFIX,slarker.me
 DOMAIN-SUFFIX,nekorect.eu.org
 
-# 字节语音识别（豆包输入法）须走国内，且 TTNet TNC 调度与 MSSDK 鉴权不能被广告库拦截
-# 保留 pc-mon/log/log-klink.zijieapi.com 等遥测打点继续由广告库拦截
-DOMAIN-SUFFIX,snssdk.com
-DOMAIN-SUFFIX,doubao.com
-DOMAIN-SUFFIX,doubaocdn.com
-DOMAIN,speech.bytedance.com
-DOMAIN,mssdk.bytedance.com
-DOMAIN,mssdk.zijieapi.com
-DOMAIN,tnc0-aliec2.zijieapi.com
-DOMAIN,tnc0-alisc1.zijieapi.com
-DOMAIN,tnc0-bjlgy.zijieapi.com
-DOMAIN,tnc3-bjlgy.zijieapi.com
-DOMAIN,tnc3-aliec2.bytedance.com
-DOMAIN,tnc3-alisc1.bytedance.com
-DOMAIN,tnc3-bjlgy.bytedance.com
-DOMAIN,tnc3-aliec2.toutiaoapi.com
-DOMAIN,tnc3-alisc1.toutiaoapi.com
-DOMAIN,tnc3-bjlgy.toutiaoapi.com
-
-# 微信：cn.mrs 未收录 wechatpay.cn / weixin.qq.com.cn；gvideo.qpic.cn、weixinbridge.com 会被广告库命中
-DOMAIN-SUFFIX,wechatpay.cn
-DOMAIN-SUFFIX,weixin.qq.com.cn
-DOMAIN-SUFFIX,weixinbridge.com
-DOMAIN-SUFFIX,dns.weixin.qq.com
-DOMAIN,aedns.weixin.qq.com
+# 微信朋友圈视频/小程序静态 CDN（AWAvenue-Only.Ads 仅有的 3 处误杀，1B 模式下最小保留）
 DOMAIN,wxsnsdythumb.wxs.qq.com
 DOMAIN,wxa.wxs.qq.com
-DOMAIN,safebrowsing.urlsec.qq.com
+DOMAIN,gvideo.qpic.cn
 
-# 微信读书对象存储：217h 与手机端轻量库都把它当追踪器拦截（占本机拦截量的 23%），用户要求放行
-DOMAIN-SUFFIX,oss.weread.qq.com
-
-# 微信头像/图片：原 wechat.mrs 中未被 cn.mrs 覆盖的两条（该集合已合并进本文件，模板不再单列）
-DOMAIN-SUFFIX,qlogo.cn
-DOMAIN-SUFFIX,qpic.cn
-
-# STUN/TURN NAT 穿透探测须走本机直连（fake-ip-filter 仅管 DNS，路由不直连仍会落入海外代理废掉 P2P 打洞）
+# STUN/TURN NAT 穿透直连（防止 P2P 探测走海外代理）
 DST-PORT,3478
 DST-PORT,19302

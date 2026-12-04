@@ -1,0 +1,67 @@
+name: Rule Watchdog
+
+on:
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'public-src/rules/**'
+      - 'config/production-templates/**'
+      - 'functions/modules/subscription/builtin-template-registry.js'
+      - 'scripts/rule-watchdog.mjs'
+      - '.github/workflows/rule-watchdog.yml'
+      - '.github/workflows/deploy.yml'
+  pull_request:
+    paths:
+      - 'public-src/rules/**'
+      - 'config/production-templates/**'
+      - 'functions/modules/subscription/builtin-template-registry.js'
+      - 'scripts/rule-watchdog.mjs'
+      - '.github/workflows/rule-watchdog.yml'
+      - '.github/workflows/deploy.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  watchdog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install mihomo binary
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ASSET_URL=$(gh release view -R MetaCubeX/mihomo --json assets --jq '.assets[] | select(.name | test("^mihomo-linux-amd64-v?[^-]+\\.gz$")) | .url' | head -n 1)
+          if [[ -z "$ASSET_URL" ]]; then
+            ASSET_URL=$(gh release view -R MetaCubeX/mihomo --json assets --jq '.assets[] | select(.name | test("^mihomo-linux-amd64-v3-.*\\.gz$")) | .url' | head -n 1)
+          fi
+          curl --fail --location --retry 3 --silent --show-error -o mihomo.gz "$ASSET_URL"
+          gunzip -f mihomo.gz
+          chmod +x mihomo
+          ./mihomo -v
+
+      - name: Run ruleset health & semantic regression checks
+        env:
+          MIHOMO_BIN: ./mihomo
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/rule-watchdog.mjs

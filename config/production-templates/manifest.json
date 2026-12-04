@@ -1,0 +1,21 @@
+{
+  "dnsOverrideFile": "custom-dns-override.yaml",
+  "templates": [
+    {
+      "id": "mrs-cn-core",
+      "name": "桌面端 · 完整 MRS",
+      "description": "桌面端（Option 1B）：Apple/私有/极简直连优先于 AWAvenue Only.Ads；AI+Google 走日本粘性出口；Telegram 走新加坡粘性出口；MetaCubeX bytedance/cn 自动兜底国内直连。",
+      "file": "mrs-cn-core.ini",
+      "enabled": true,
+      "createdAt": "2026-10-22T09:05:42.945Z"
+    },
+    {
+      "id": "mrs-cn-lite",
+      "name": "移动端 · Lite MRS",
+      "description": "移动端（Option 1B，兼容 Stash 5.0）：极简私有核 + AWAvenue Only.Ads 低内存低误杀广告底座 + MetaCubeX 全系列原生 MRS，免人工打白名单。",
+      "file": "mrs-cn-lite.ini",
+      "enabled": true,
+      "createdAt": "2026-10-22T09:05:42.945Z"
+    }
+  ]
+}
