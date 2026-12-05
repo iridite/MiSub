@@ -81,6 +81,8 @@ MiSub 前后端开发规范。所有新代码与重构应遵循本页约定；�
 
 ## Related
 
+- [`docs/ROUTING_DESIGN_GUIDELINES.md`](ROUTING_DESIGN_GUIDELINES.md) — **长期分流与客户端呈现准则（第一性原理 & 奥卡姆剃刀）**
+- [`config/production-templates/README.md`](../config/production-templates/README.md) — Option 1B 生产规则与 GitOps 发布流程
 - [[architecture/module-map]]
 - [[architecture/frontend-visual-system]]
 - [[SCHEMA]]

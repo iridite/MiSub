@@ -19,6 +19,7 @@ MiSub 仓库文档索引。工程知识体系以本地思源笔记本 `MiSub 文
 
 ## 订阅 / 转换
 
+- [ROUTING_DESIGN_GUIDELINES.md](ROUTING_DESIGN_GUIDELINES.md) — **长期架构准则**：第一性原理、奥卡姆剃刀、策略组收敛与后台自动化设计规范。
 - [subscription-request-flow.md](subscription-request-flow.md) — `/sub/*` 订阅请求处理链路。
 - [fetch-proxy-tutorial.md](fetch-proxy-tutorial.md) — fetch proxy 行为与配置。
 - [OPERATOR_CHAIN_GUIDE.md](OPERATOR_CHAIN_GUIDE.md) — operator chain 用法与概念。
