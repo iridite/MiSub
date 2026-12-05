@@ -339,10 +339,11 @@ async function main() {
             [{ domain: 'www.recaptcha.net', port: 443 }, '🤖 人工智能'],
             [{ domain: 'chatgpt.com', port: 443 }, '🤖 人工智能'],
             [{ domain: 'claude.ai', port: 443 }, '🤖 人工智能'],
-            // General Overseas Fallback (incl. Telegram)
-            [{ domain: 'web.telegram.org', port: 443 }, '🐟 兜底'],
-            [{ domain: 'kws5-1.web.telegram.org', port: 443 }, '🐟 兜底'],
-            [{ domain: 't.me', port: 443 }, '🐟 兜底'],
+            // Telegram rulesets routed directly to 🚀 节点选择 (no separate proxy group)
+            [{ domain: 'web.telegram.org', port: 443 }, '🚀 节点选择'],
+            [{ domain: 'kws5-1.web.telegram.org', port: 443 }, '🚀 节点选择'],
+            [{ domain: 't.me', port: 443 }, '🚀 节点选择'],
+            // General Overseas Fallback
             [{ domain: 'github.com', port: 443 }, '🐟 兜底'],
             [{ domain: 'api.ipify.org', port: 443 }, '🐟 兜底'],
         ];
