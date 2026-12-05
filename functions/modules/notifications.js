@@ -4,7 +4,7 @@
  * 核心发送逻辑已抽离至 functions/services/notification-service.js
  */
 
-import { formatBytes } from './utils.js';
+import { formatBytes, createTimeoutFetch } from './utils.js';
 import { KV_KEY_SUBS, KV_KEY_SETTINGS, DEFAULT_SETTINGS, SYSTEM_CONSTANTS } from './config.js';
 // 导入核心通知服务及工具
 import {
@@ -139,30 +139,25 @@ export async function handleCronTrigger(env) {
 
     async function processSubscription(sub) {
         try {
-            const fetchWithTimeout = (url, options) => {
-                const { cf, ...requestInit } = options;
-                const fetchCall = cf
-                    ? fetch(new Request(url, requestInit), { cf })
-                    : fetch(new Request(url, requestInit));
-                return Promise.race([
-                    fetchCall,
-                    new Promise((_, reject) =>
-                        setTimeout(() => reject(new Error('Timeout')), TIMEOUT)
-                    ),
-                ]);
-            };
-
             const [trafficResult, nodeCountResult] = await Promise.allSettled([
-                fetchWithTimeout(sub.url, {
-                    headers: { 'User-Agent': 'clash-verge/v2.4.3' },
-                    redirect: 'follow',
-                    cf: { insecureSkipVerify: true },
-                }),
-                fetchWithTimeout(sub.url, {
-                    headers: { 'User-Agent': SYSTEM_CONSTANTS.FETCHER_USER_AGENT },
-                    redirect: 'follow',
-                    cf: { insecureSkipVerify: true },
-                }),
+                createTimeoutFetch(
+                    sub.url,
+                    {
+                        headers: { 'User-Agent': 'clash-verge/v2.4.3' },
+                        redirect: 'follow',
+                        cf: { insecureSkipVerify: true },
+                    },
+                    TIMEOUT
+                ),
+                createTimeoutFetch(
+                    sub.url,
+                    {
+                        headers: { 'User-Agent': SYSTEM_CONSTANTS.FETCHER_USER_AGENT },
+                        redirect: 'follow',
+                        cf: { insecureSkipVerify: true },
+                    },
+                    TIMEOUT
+                ),
             ]);
 
             let hasTrafficUpdate = false;

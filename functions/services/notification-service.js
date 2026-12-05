@@ -147,6 +147,16 @@ function mergeMissingGeolocationValues(current = {}, incoming = {}) {
     return merged;
 }
 
+async function fetchWithAbortTimeout(url, init = {}, timeoutMs = 5000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await fetch(url, { ...init, signal: controller.signal });
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 async function fetchIpGeolocation(clientIp) {
     if (
         !clientIp ||
@@ -160,10 +170,14 @@ async function fetchIpGeolocation(clientIp) {
     for (const provider of IP_GEOLOCATION_PROVIDERS) {
         if (provider.supports && !provider.supports(clientIp)) continue;
         try {
-            const response = await fetch(provider.buildUrl(clientIp), {
-                cf: { timeout: 3000 },
-                ...(provider.requestInit || {}),
-            });
+            const response = await fetchWithAbortTimeout(
+                provider.buildUrl(clientIp),
+                {
+                    cf: { timeout: 3000 },
+                    ...(provider.requestInit || {}),
+                },
+                3000
+            );
             if (!response.ok) continue;
             const body = provider.read ? await provider.read(response) : await response.json();
             const info = provider.parse(body);
@@ -203,11 +217,15 @@ export async function sendTgNotification(settings, message) {
     };
 
     try {
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-        });
+        const response = await fetchWithAbortTimeout(
+            url,
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            },
+            8000
+        );
 
         if (!response.ok) {
             const errorData = await response.json().catch(() => ({}));
@@ -269,11 +287,15 @@ ${additionalData}
     };
 
     try {
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-        });
+        const response = await fetchWithAbortTimeout(
+            url,
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            },
+            8000
+        );
 
         if (!response.ok) {
             const errorData = await response.json().catch(() => ({}));
@@ -311,11 +333,15 @@ export async function debugTgNotification(settings, message) {
     };
 
     try {
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-        });
+        const response = await fetchWithAbortTimeout(
+            url,
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            },
+            8000
+        );
 
         const data = await response.json();
 

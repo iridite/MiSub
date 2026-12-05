@@ -3,9 +3,12 @@
  * 提供自动重试、并发控制和超时处理
  */
 
+import { createTimeoutFetch } from '../modules/utils.js';
+
 const DEFAULT_RETRY_OPTIONS = {
-    MAX_RETRIES: 2, // 最多重试 2 次
-    BASE_DELAY: 1000, // 重试基础延迟 1 秒
+    TIMEOUT: 10000, // 单次请求超时 10 秒
+    MAX_RETRIES: 1, // 最多重试 1 次
+    BASE_DELAY: 500, // 重试基础延迟 0.5 秒
     RETRYABLE_STATUS: [500, 502, 503, 504, 429], // 可重试的 HTTP 状态码
 };
 
@@ -13,11 +16,12 @@ const DEFAULT_RETRY_OPTIONS = {
  * 带重试的 fetch 函数
  * @param {string} url - 请求 URL
  * @param {Object} init - fetch 初始化选项
- * @param {Object} options - 重试选项 (maxRetries, baseDelay, retryableStatus)
+ * @param {Object} options - 重试选项 (timeout, maxRetries, baseDelay, retryableStatus)
  * @returns {Promise<Response>} - 响应对象
  */
 export async function fetchWithRetry(url, init = {}, options = {}) {
     const {
+        timeout = DEFAULT_RETRY_OPTIONS.TIMEOUT,
         maxRetries = DEFAULT_RETRY_OPTIONS.MAX_RETRIES,
         baseDelay = DEFAULT_RETRY_OPTIONS.BASE_DELAY,
         retryableStatus = DEFAULT_RETRY_OPTIONS.RETRYABLE_STATUS,
@@ -27,7 +31,7 @@ export async function fetchWithRetry(url, init = {}, options = {}) {
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
-            const response = await fetch(url, init);
+            const response = await createTimeoutFetch(url, init, timeout);
 
             if (response.ok) {
                 return response;
@@ -43,15 +47,21 @@ export async function fetchWithRetry(url, init = {}, options = {}) {
                 return response;
             }
 
+            try {
+                await response.body?.cancel();
+            } catch {
+                // ignore
+            }
+
             // 构造错误以便进入 catch 块进行延迟处理
             throw new Error(`HTTP ${response.status}`);
         } catch (error) {
             lastError = error;
-            if (attempt === maxRetries) {
+            if (error?.name === 'AbortError' || attempt === maxRetries) {
                 break;
             }
 
-            // 指数退避策略: 1s, 2s, 4s...
+            // 指数退避策略
             const delay = baseDelay * Math.pow(2, attempt);
             console.warn(
                 `[Fetch Retry] Attempt ${attempt + 1}/${maxRetries} failed for ${url}: ${error.message}. Retrying in ${delay / 1000}s...`

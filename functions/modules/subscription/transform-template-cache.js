@@ -1,9 +1,10 @@
-import { getCache } from '../../services/node-cache-service.js';
+import { getFallbackCache } from '../../services/node-cache-service.js';
 import { assertPublicNetworkUrl } from '../security-utils.js';
 
 const TEMPLATE_CACHE_PREFIX = 'transform_template_';
 const DEFAULT_REVALIDATE_INTERVAL_SECONDS = 5 * 60;
 const DEFAULT_CACHE_MAX_AGE_SECONDS = 24 * 60 * 60;
+const TEMPLATE_FETCH_TIMEOUT_MS = 8000;
 const MIN_REVALIDATE_INTERVAL_SECONDS = 0;
 const MAX_REVALIDATE_INTERVAL_SECONDS = 24 * 60 * 60;
 const MIN_CACHE_MAX_AGE_SECONDS = 5 * 60;
@@ -97,7 +98,7 @@ export async function fetchTransformTemplate(storageAdapter, templateUrl, forceR
     const safeTemplateUrl = assertPublicNetworkUrl(templateUrl).toString();
     const cacheKey = makeTemplateCacheKey(safeTemplateUrl);
     const cacheConfig = getTemplateCacheConfig(storageAdapter);
-    const { data: cachedTemplate } = await getCache(storageAdapter, cacheKey);
+    const cachedTemplate = await getFallbackCache(storageAdapter, cacheKey);
 
     if (
         !forceRefresh &&
@@ -108,11 +109,14 @@ export async function fetchTransformTemplate(storageAdapter, templateUrl, forceR
     }
 
     let response;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TEMPLATE_FETCH_TIMEOUT_MS);
     try {
         response = await fetch(safeTemplateUrl, {
             headers: forceRefresh
                 ? { 'User-Agent': 'MiSub-Template-Fetch/1.0' }
                 : buildFetchHeaders(cachedTemplate),
+            signal: controller.signal,
         });
     } catch (error) {
         if (
@@ -125,6 +129,8 @@ export async function fetchTransformTemplate(storageAdapter, templateUrl, forceR
             return cachedTemplate.nodes;
         }
         throw error;
+    } finally {
+        clearTimeout(timer);
     }
 
     if (response.status === 304 && cachedTemplate?.nodes) {

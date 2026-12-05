@@ -24,11 +24,13 @@ import { isSuspiciousNodeCountDrop } from './node-cache-service.js';
  * 订阅获取配置常量
  */
 const FETCH_CONFIG = {
-    TIMEOUT: 18000, // 单次请求超时 18 秒
-    MAX_RETRIES: 2, // 最多重试 2 次
-    BASE_DELAY: 1000, // 重试基础延迟 1 秒
+    TIMEOUT: 8000, // 单次请求超时 8 秒
+    MAX_RETRIES: 1, // 最多重试 1 次（仅对非超时类瞬时错误）
+    BASE_DELAY: 500, // 重试基础延迟 0.5 秒
     CONCURRENCY: 4, // 最大并发数
     RETRYABLE_STATUS: [500, 502, 503, 504, 429], // 可重试的 HTTP 状态码
+    SUB_BUDGET_MS: 10000, // 单个订阅总拉取预算 10 秒
+    OVERALL_BUDGET_MS: 15000, // 全量上游拉取总预算 15 秒
 };
 
 const REAL_PROXY_PROTOCOLS = [
@@ -457,8 +459,37 @@ function recordCurrentRequestRuntimeInfo(context, sub, runtimeInfo) {
     context.currentSubscriptionRuntimeInfo[key] = runtimeInfo;
 }
 
+function createAbortError(message = 'The operation was aborted') {
+    const error = new Error(message);
+    error.name = 'AbortError';
+    return error;
+}
+
+function waitWithSignal(delayMs, signal) {
+    if (delayMs <= 0) return Promise.resolve();
+    if (signal?.aborted) return Promise.reject(createAbortError());
+
+    return new Promise((resolve, reject) => {
+        let onAbort = null;
+        const timerId = setTimeout(() => {
+            if (signal && onAbort) {
+                signal.removeEventListener('abort', onAbort);
+            }
+            resolve();
+        }, delayMs);
+
+        if (signal) {
+            onAbort = () => {
+                clearTimeout(timerId);
+                reject(createAbortError());
+            };
+            signal.addEventListener('abort', onAbort, { once: true });
+        }
+    });
+}
+
 /**
- * 带重试的订阅获取函数（支持网络错误和 HTTP 状态码重试）
+ * 带重试和预算上限的订阅获取函数（支持网络错误和 HTTP 状态码重试，超时不重复死等）
  * @param {string} url - 请求 URL
  * @param {Object} init - fetch 初始化选项
  * @param {Object} options - 重试选项
@@ -470,68 +501,118 @@ async function fetchWithRetry(url, init = {}, options = {}) {
         maxRetries = FETCH_CONFIG.MAX_RETRIES,
         baseDelay = FETCH_CONFIG.BASE_DELAY,
         retryableStatus = FETCH_CONFIG.RETRYABLE_STATUS,
+        subBudgetMs = FETCH_CONFIG.SUB_BUDGET_MS,
+        signal: parentSignal = null,
     } = options;
+
+    const subController = new AbortController();
+    const deadline = Date.now() + subBudgetMs;
+    const subTimerId = setTimeout(
+        () => subController.abort(createAbortError('Subscription fetch budget exceeded')),
+        subBudgetMs
+    );
+    const onParentAbort = () => subController.abort(parentSignal?.reason);
+
+    if (parentSignal) {
+        if (parentSignal.aborted) {
+            clearTimeout(subTimerId);
+            subController.abort(parentSignal.reason);
+        } else {
+            parentSignal.addEventListener('abort', onParentAbort, { once: true });
+        }
+    }
 
     let lastError;
     let lastResponse;
 
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        try {
-            const response = await createTimeoutFetch(url, init, timeout);
+    try {
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+            if (subController.signal.aborted) {
+                throw createAbortError();
+            }
 
-            // 检查是否需要重试（可重试的 HTTP 状态码）
-            if (!response.ok && retryableStatus.includes(response.status)) {
-                if (attempt < maxRetries) {
-                    // 计算延迟：优先使用 Retry-After 头，否则使用指数退避
-                    let delay = baseDelay * Math.pow(2, attempt);
-                    const retryAfter = response.headers.get('Retry-After');
-                    if (retryAfter) {
-                        const retryAfterSeconds = parseInt(retryAfter, 10);
-                        if (!isNaN(retryAfterSeconds) && retryAfterSeconds > 0) {
-                            delay = Math.min(retryAfterSeconds * 1000, 30000); // 最多等待 30 秒
+            const remainingMs = deadline - Date.now();
+            if (remainingMs <= 0) {
+                throw createAbortError('Subscription fetch budget exceeded');
+            }
+
+            const attemptTimeout = Math.min(timeout, remainingMs);
+
+            try {
+                const response = await createTimeoutFetch(
+                    url,
+                    { ...init, signal: subController.signal },
+                    attemptTimeout
+                );
+
+                // 检查是否需要重试（可重试的 HTTP 状态码）
+                if (!response.ok && retryableStatus.includes(response.status)) {
+                    if (attempt < maxRetries) {
+                        let delay = baseDelay * Math.pow(2, attempt);
+                        const retryAfter = response.headers.get('Retry-After');
+                        if (retryAfter) {
+                            const retryAfterSeconds = parseInt(retryAfter, 10);
+                            if (!isNaN(retryAfterSeconds) && retryAfterSeconds > 0) {
+                                delay = Math.min(retryAfterSeconds * 1000, 3000);
+                            }
                         }
+
+                        if (Date.now() + delay >= deadline) {
+                            return response;
+                        }
+
+                        console.warn(
+                            `[Retry] HTTP ${response.status} (attempt ${attempt + 1}/${maxRetries + 1}), retrying in ${delay}ms`
+                        );
+
+                        try {
+                            await response.body?.cancel();
+                        } catch (cancelError) {
+                            console.debug('[Retry] Failed to cancel response body:', cancelError);
+                        }
+
+                        await waitWithSignal(delay, subController.signal);
+                        continue;
                     }
-
-                    console.warn(
-                        `[Retry] HTTP ${response.status} (attempt ${attempt + 1}/${maxRetries + 1}), retrying in ${delay}ms`
-                    );
-
-                    // 释放响应体，避免连接占用
-                    try {
-                        await response.body?.cancel();
-                    } catch (cancelError) {
-                        console.debug('[Retry] Failed to cancel response body:', cancelError);
-                    }
-
-                    await new Promise((resolve) => setTimeout(resolve, delay));
-                    continue;
+                    lastResponse = response;
                 }
-                // 最后一次重试仍失败，保存响应供上层处理
-                lastResponse = response;
+
+                return response;
+            } catch (error) {
+                lastError = error;
+
+                // 超时或被整体预算中止时不再重复等待重试，快速释放并发槽位
+                if (
+                    error?.name === 'AbortError' ||
+                    subController.signal.aborted ||
+                    attempt === maxRetries
+                ) {
+                    throw error;
+                }
+
+                const delay = baseDelay * Math.pow(2, attempt);
+                if (Date.now() + delay >= deadline) {
+                    throw error;
+                }
+
+                console.warn(
+                    `[Retry] ${error.message} (attempt ${attempt + 1}/${maxRetries + 1}), retrying in ${delay}ms`
+                );
+                await waitWithSignal(delay, subController.signal);
             }
+        }
 
-            return response;
-        } catch (error) {
-            lastError = error;
+        if (lastResponse) {
+            return lastResponse;
+        }
 
-            if (attempt === maxRetries) {
-                throw error;
-            }
-
-            const delay = baseDelay * Math.pow(2, attempt);
-            console.warn(
-                `[Retry] ${error.message} (attempt ${attempt + 1}/${maxRetries + 1}), retrying in ${delay}ms`
-            );
-            await new Promise((resolve) => setTimeout(resolve, delay));
+        throw lastError;
+    } finally {
+        clearTimeout(subTimerId);
+        if (parentSignal) {
+            parentSignal.removeEventListener('abort', onParentAbort);
         }
     }
-
-    // 如果有最后的响应（可重试状态码耗尽），返回它
-    if (lastResponse) {
-        return lastResponse;
-    }
-
-    throw lastError;
 }
 
 /**
@@ -713,9 +794,18 @@ export async function generateCombinedNodeList(
     const processedManualNodeList = manualProcessedLines.join('\n');
 
     const httpSubs = misubs.filter(
-        (sub) => sub && sub.url && /^https?:\/\//i.test(sub.url) && !/^https?:\/\/[^/?#]+:\d+\/?#/i.test(sub.url)
+        (sub) =>
+            sub &&
+            sub.url &&
+            /^https?:\/\//i.test(sub.url) &&
+            !/^https?:\/\/[^/?#]+:\d+\/?#/i.test(sub.url)
     );
     const limiter = createConcurrencyLimiter(FETCH_CONFIG.CONCURRENCY);
+    const overallController = new AbortController();
+    const overallTimerId = setTimeout(
+        () => overallController.abort(createAbortError('Overall upstream fetch budget exceeded')),
+        FETCH_CONFIG.OVERALL_BUDGET_MS
+    );
     let upstreamSuccessCount = 0; // 追踪真正从远程拉取成功的订阅数（不含 per-sub 缓存回退）
 
     /**
@@ -726,6 +816,14 @@ export async function generateCombinedNodeList(
     const fetchSingleSubscription = async (sub) => {
         const cacheEnabled = sub?.enableNodeCache === true;
         const storage = context?.storage;
+        const shouldPrependSubscriptions = profilePrefixSettings?.enableSubscriptions ?? true;
+        const shouldAddSubPrefix = shouldPrependSubscriptions && !skipPrefixDueToRenaming;
+        const formatSubOutput = (nodes) => {
+            if (!Array.isArray(nodes) || nodes.length === 0) return '';
+            return shouldAddSubPrefix && sub.name
+                ? nodes.map((node) => prependNodeName(node, sub.name)).join('\n')
+                : nodes.join('\n');
+        };
         const recordEmptyRuntimeInfo = () => {
             if (cacheEnabled) return;
             const runtimeInfo = {
@@ -740,6 +838,10 @@ export async function generateCombinedNodeList(
             const cached = await readSubscriptionNodeCache(storage, sub);
             return cached?.nodes || [];
         };
+
+        if (overallController.signal.aborted) {
+            return formatSubOutput(await readCachedNodes());
+        }
 
         try {
             const customUserAgent =
@@ -767,23 +869,27 @@ export async function generateCombinedNodeList(
             }
             requestUrl = assertPublicNetworkUrl(requestUrl).toString();
 
-            const response = await fetchWithRetry(requestUrl, {
-                headers: requestHeaders,
-                redirect: 'follow',
-                ...(skipCertVerify
-                    ? {
-                          cf: {
-                              insecureSkipVerify: true,
-                              allowUntrusted: true,
-                              validateCertificate: false,
-                          },
-                      }
-                    : {}),
-            });
+            const response = await fetchWithRetry(
+                requestUrl,
+                {
+                    headers: requestHeaders,
+                    redirect: 'follow',
+                    ...(skipCertVerify
+                        ? {
+                              cf: {
+                                  insecureSkipVerify: true,
+                                  allowUntrusted: true,
+                                  validateCertificate: false,
+                              },
+                          }
+                        : {}),
+                },
+                { signal: overallController.signal }
+            );
 
             if (!response.ok) {
                 recordEmptyRuntimeInfo();
-                return (await readCachedNodes()).join('\n');
+                return formatSubOutput(await readCachedNodes());
             }
             const buffer = await response.arrayBuffer();
             let text = new TextDecoder('utf-8').decode(buffer);
@@ -820,13 +926,13 @@ export async function generateCombinedNodeList(
                 console.warn(
                     `[Subscription] Rejecting suspicious node-count drop for ${sub.id || sub.url} (${knownNodeCount} known -> ${realNodes.length} fetched)`
                 );
-                if (cachedNodes.length > 0) return cachedNodes.join('\n');
+                if (cachedNodes.length > 0) return formatSubOutput(cachedNodes);
                 // Do not write nodeCount=0 here: this response is suspicious,
                 // not evidence that the subscription has no usable nodes.
                 return '';
             }
             if (cacheEnabled && realNodes.length === 0) {
-                return (await readCachedNodes()).join('\n');
+                return formatSubOutput(await readCachedNodes());
             }
             if (cacheEnabled) {
                 const cachedNodes = await readCachedNodes();
@@ -834,7 +940,7 @@ export async function generateCombinedNodeList(
                     console.warn(
                         `[SubscriptionCache] Refusing suspicious node-count drop for ${sub.id || sub.url} (${cachedNodes.length} -> ${realNodes.length})`
                     );
-                    return cachedNodes.join('\n');
+                    return formatSubOutput(cachedNodes);
                 }
             }
             if (!cacheEnabled && realNodes.length === 0) {
@@ -864,22 +970,23 @@ export async function generateCombinedNodeList(
                 scheduleSubscriptionRuntimeInfoUpdate(context, storage, sub, runtimeInfo);
             }
 
-            // 判断是否启用订阅前缀（智能重命名启用时跳过）
-            const shouldPrependSubscriptions = profilePrefixSettings?.enableSubscriptions ?? true;
-            const shouldAddSubPrefix = shouldPrependSubscriptions && !skipPrefixDueToRenaming;
-
-            return shouldAddSubPrefix && sub.name
-                ? validNodes.map((node) => prependNodeName(node, sub.name)).join('\n')
-                : validNodes.join('\n');
+            return formatSubOutput(validNodes);
         } catch (e) {
-            recordEmptyRuntimeInfo();
-            return (await readCachedNodes()).join('\n');
+            if (e?.name !== 'AbortError' && !overallController.signal.aborted) {
+                recordEmptyRuntimeInfo();
+            }
+            return formatSubOutput(await readCachedNodes());
         }
     };
 
-    // 使用并发控制器限制同时请求数量，避免网络拥塞
-    const subPromises = httpSubs.map((sub) => limiter(() => fetchSingleSubscription(sub)));
-    const processedSubContents = await Promise.all(subPromises);
+    // 使用并发控制器限制同时请求数量，避免网络拥塞，并受总体预算约束
+    let processedSubContents = [];
+    try {
+        const subPromises = httpSubs.map((sub) => limiter(() => fetchSingleSubscription(sub)));
+        processedSubContents = await Promise.all(subPromises);
+    } finally {
+        clearTimeout(overallTimerId);
+    }
 
     // --- 阶段 1: 原始数据汇聚 (Raw Data Aggregation) ---
     const rawCombinedLines = (processedManualNodeList + '\n' + processedSubContents.join('\n'))

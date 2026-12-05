@@ -479,4 +479,61 @@ describe('subscription protective node cache', () => {
         expect(updatedSub.lastError).toBeNull();
         expect(typeof updatedSub.lastUpdate).toBe('string');
     });
+
+    it('aborts hanging upstream within bounded timeout without 3x57s retries and falls back to per-sub cache', async () => {
+        vi.useFakeTimers();
+        const cacheKey = buildSubscriptionNodeCacheKey({
+            id: 'sub-hang',
+            url: 'https://hang.example.com/sub',
+        });
+        const storage = createMemoryStorage({
+            [cacheKey]: {
+                nodes: ['trojan://cached@example.com:443#Cached-Fallback'],
+                nodeCount: 1,
+                updatedAt: '2026-01-01T00:00:00.000Z',
+            },
+        });
+        const fetchMock = vi.fn((request) => {
+            const signal = request?.signal;
+            return new Promise((_resolve, reject) => {
+                const abortErr = new Error('The operation was aborted');
+                abortErr.name = 'AbortError';
+                if (signal?.aborted) {
+                    reject(abortErr);
+                    return;
+                }
+                signal?.addEventListener('abort', () => reject(abortErr), { once: true });
+            });
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        try {
+            const promise = generateCombinedNodeList(
+                { storage },
+                { enableAccessLog: false, enableFlagEmoji: false },
+                'ClashMeta',
+                [
+                    {
+                        id: 'sub-hang',
+                        name: 'Hanging Airport',
+                        url: 'https://hang.example.com/sub',
+                        enabled: true,
+                        enableNodeCache: true,
+                    },
+                ],
+                '',
+                { enableSubscriptions: false },
+                false
+            );
+
+            await vi.advanceTimersByTimeAsync(9000);
+            const result = await promise;
+
+            // Timeout abort must NOT retry 2 more times
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(result.trim()).toBe('trojan://cached@example.com:443#Cached-Fallback');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

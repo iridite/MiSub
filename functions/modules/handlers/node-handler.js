@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS, KV_KEY_SETTINGS } from '../config.js';
 import {
     createJsonResponse,
     createErrorResponse,
+    createTimeoutFetch,
     JSON_BODY_LIMITS,
     readJsonWithLimit,
 } from '../utils.js';
@@ -125,8 +126,17 @@ export async function handleNodeCountRequest(request, env) {
 
             // cf 选项需传给 fetch() 而非 Request()：仅在用户显式启用跳过证书验证时传递
             const cfOptions = await resolveNodeCountFetchCfOptions(env);
-            const trafficRequest = fetch(new Request(requestUrl, trafficFetchOptions), cfOptions);
-            const nodeCountRequest = fetch(new Request(requestUrl, fetchOptions), cfOptions);
+            const NODE_COUNT_FETCH_TIMEOUT = 10000;
+            const trafficRequest = createTimeoutFetch(
+                requestUrl,
+                { ...trafficFetchOptions, ...(cfOptions || {}) },
+                NODE_COUNT_FETCH_TIMEOUT
+            );
+            const nodeCountRequest = createTimeoutFetch(
+                requestUrl,
+                { ...fetchOptions, ...(cfOptions || {}) },
+                NODE_COUNT_FETCH_TIMEOUT
+            );
 
             // 使用 Promise.allSettled 替换 Promise.all
             const responses = await Promise.allSettled([trafficRequest, nodeCountRequest]);
@@ -561,20 +571,15 @@ export async function handleBatchUpdateNodesRequest(request, env) {
                     );
                 }
 
-                // 使用 Promise.race 实现超时
-                const fetchPromise = fetch(
-                    new Request(requestUrl, {
+                const response = await createTimeoutFetch(
+                    requestUrl,
+                    {
                         headers: { 'User-Agent': effectiveUserAgent },
                         redirect: 'follow',
-                    }),
-                    { cf: { insecureSkipVerify: true } }
+                        cf: { insecureSkipVerify: true },
+                    },
+                    SINGLE_SUB_TIMEOUT
                 );
-
-                const timeoutPromise = new Promise((_, reject) =>
-                    setTimeout(() => reject(new Error('请求超时')), SINGLE_SUB_TIMEOUT)
-                );
-
-                const response = await Promise.race([fetchPromise, timeoutPromise]);
 
                 if (!response.ok) {
                     throw new Error(`HTTP ${response.status}: ${response.statusText}`);

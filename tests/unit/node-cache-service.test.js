@@ -5,6 +5,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
     getCache,
+    getFallbackCache,
     setCache,
     clearAllNodeCaches,
     createCacheHeaders,
@@ -183,5 +184,70 @@ describe('node-cache-service', () => {
             'node_cache_profile_profile-1',
             'node_cache_subscription_sub-drop',
         ]);
+    });
+
+    it('getFallbackCache preserves entries past MAX_AGE up to FALLBACK_TTL', async () => {
+        const { MAX_AGE, FALLBACK_TTL } = getCacheConfig();
+        const now = Date.now();
+        const storage = createStorage({
+            pastMaxAge: {
+                nodes: 'trojan://pass@1.2.3.4:443#HK-01',
+                timestamp: now - (MAX_AGE + 60 * 60 * 1000),
+                nodeCount: 1,
+                sources: ['Airport'],
+            },
+            pastFallbackTtl: {
+                nodes: 'trojan://pass@1.2.3.4:443#HK-02',
+                timestamp: now - (FALLBACK_TTL + 1000),
+                nodeCount: 1,
+                sources: ['Airport'],
+            },
+        });
+
+        expect((await getCache(storage, 'pastMaxAge')).status).toBe('miss');
+        expect((await getFallbackCache(storage, 'pastMaxAge'))?.nodes).toBe(
+            'trojan://pass@1.2.3.4:443#HK-01'
+        );
+        expect(await getFallbackCache(storage, 'pastFallbackTtl')).toBeNull();
+    });
+
+    it('setCache writes FALLBACK_TTL to KV, stores sourceKeys, and blocks traffic-only overwrites', async () => {
+        const kvStore = new Map();
+        const storage = {
+            get: async (key) => {
+                const raw = kvStore.get(key);
+                return raw ? JSON.parse(raw) : null;
+            },
+            kv: {
+                put: vi.fn(async (key, value) => {
+                    kvStore.set(key, value);
+                }),
+            },
+        };
+
+        const saved = await setCache(
+            storage,
+            'node_cache_token_test',
+            'trojan://pass@1.2.3.4:443#HK-01\n',
+            ['Airport'],
+            { sourceKeys: ['sub-a'] }
+        );
+        expect(saved).toBe(true);
+        const { FALLBACK_TTL } = getCacheConfig();
+        expect(storage.kv.put).toHaveBeenCalledWith('node_cache_token_test', expect.any(String), {
+            expirationTtl: Math.ceil(FALLBACK_TTL / 1000),
+        });
+        expect(JSON.parse(kvStore.get('node_cache_token_test')).sourceKeys).toEqual(['sub-a']);
+
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            const trafficOnly =
+                'trojan://00000000-0000-0000-0000-000000000000@127.0.0.1:443#Traffic\n';
+            expect(await setCache(storage, 'node_cache_token_test', trafficOnly, ['Airport'])).toBe(
+                false
+            );
+        } finally {
+            warnSpy.mockRestore();
+        }
     });
 });

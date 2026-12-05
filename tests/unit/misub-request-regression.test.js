@@ -26,6 +26,7 @@ function createStorageAdapter({ settings = {}, subscriptions = [], profiles = []
             store.set(key, value);
             return true;
         }),
+        delete: vi.fn(async (key) => store.delete(key)),
         getAllSubscriptions: vi.fn(async () => subscriptions),
         getAllProfiles: vi.fn(async () => profiles),
         getSubscriptionsByIds: vi.fn(async (ids) =>
@@ -867,6 +868,207 @@ describe('handleMisubRequest regression coverage', () => {
         } finally {
             logSpy.mockRestore();
             warnSpy.mockRestore();
+        }
+    });
+
+    it('serves STALE-FALLBACK past MAX_AGE when upstream fails with enableNodeCache disabled', async () => {
+        const subscriptions = [
+            {
+                id: 'sub-a',
+                name: 'Kitty',
+                url: 'https://oh-node.example/sub',
+                enabled: true,
+                enableNodeCache: false,
+                userInfo: { upload: 10, download: 20, total: 1000, expire: 2000000000 },
+            },
+        ];
+        const adapter = createStorageAdapter({
+            settings: { mytoken: 'stable-token', enableFlagEmoji: false, enableTrafficNode: true },
+            subscriptions,
+        });
+        const healthyNodes =
+            'trojan://cached0@node0.example.com:443#Cached-0\n' +
+            'trojan://cached1@node1.example.com:443#Cached-1\n';
+        adapter.store.set('node_cache_token_stable-token', {
+            nodes: healthyNodes,
+            timestamp: Date.now() - 24 * 60 * 60 * 1000, // 24h (> MAX_AGE 12h)
+            nodeCount: 2,
+            sources: ['Kitty'],
+            sourceKeys: ['sub-a'],
+        });
+        createAdapter.mockReturnValue(adapter);
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => new Response('Bad Gateway', { status: 502 }))
+        );
+
+        const logSpy = silenceExpectedRequestLogs();
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            const { handleMisubRequest } =
+                await import('../../functions/modules/subscription/main-handler.js');
+            const response = await handleMisubRequest({
+                request: new Request(
+                    'https://misub.example/stable-token?target=clash&builtin=true',
+                    {
+                        headers: { 'User-Agent': 'ClashMeta' },
+                    }
+                ),
+                env: {},
+                waitUntil: vi.fn(),
+            });
+            const text = await response.text();
+
+            expect(response.status).toBe(200);
+            expect(response.headers.get('X-Cache-Status')).toBe('STALE-FALLBACK');
+            expect(response.headers.get('Subscription-Userinfo')).toBe(
+                'upload=10; download=20; total=1000; expire=2000000000'
+            );
+            expect(text).toContain('Cached-0');
+            expect(text).toContain('Cached-1');
+            expect(adapter.store.get('node_cache_token_stable-token').nodes).toBe(healthyNodes);
+        } finally {
+            logSpy.mockRestore();
+            warnSpy.mockRestore();
+        }
+    });
+
+    it('serves ERROR-FALLBACK on forced refresh when upstream throws or times out', async () => {
+        const subscriptions = [
+            {
+                id: 'sub-a',
+                name: 'Kitty',
+                url: 'https://oh-node.example/sub',
+                enabled: true,
+                enableNodeCache: false,
+                userInfo: { upload: 10, download: 20, total: 1000, expire: 2000000000 },
+            },
+        ];
+        const adapter = createStorageAdapter({
+            settings: { mytoken: 'stable-token', enableFlagEmoji: false, enableTrafficNode: false },
+            subscriptions,
+        });
+        adapter.store.set('node_cache_token_stable-token', {
+            nodes: 'trojan://cached0@node0.example.com:443#Cached-0\n',
+            timestamp: Date.now(),
+            nodeCount: 1,
+            sources: ['Kitty'],
+            sourceKeys: ['sub-a'],
+        });
+        createAdapter.mockReturnValue(adapter);
+        const abortErr = new Error('The operation was aborted');
+        abortErr.name = 'AbortError';
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => {
+                throw abortErr;
+            })
+        );
+
+        const logSpy = silenceExpectedRequestLogs();
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            const { handleMisubRequest } =
+                await import('../../functions/modules/subscription/main-handler.js');
+            const response = await handleMisubRequest({
+                request: new Request('https://misub.example/stable-token?target=nodes&refresh=1', {
+                    headers: { 'User-Agent': 'ClashMeta' },
+                }),
+                env: {},
+                waitUntil: vi.fn(),
+            });
+            const text = await response.text();
+
+            expect(response.status).toBe(200);
+            expect(response.headers.get('X-Cache-Status')).toBe('ERROR-FALLBACK');
+            expect(response.headers.get('Subscription-Userinfo')).toBe(
+                'upload=10; download=20; total=1000; expire=2000000000'
+            );
+            expect(text).toContain('trojan://cached0@node0.example.com:443#Cached-0');
+        } finally {
+            logSpy.mockRestore();
+            warnSpy.mockRestore();
+        }
+    });
+
+    it('does not leak expired subscriptions or expired profiles from aggregate cache', async () => {
+        const nowSeconds = Math.floor(Date.now() / 1000);
+        const subscriptions = [
+            {
+                id: 'sub-expired',
+                name: 'Expired Airport',
+                url: 'https://expired.example/sub',
+                enabled: true,
+                userInfo: { upload: 0, download: 0, total: 1000, expire: nowSeconds - 3600 },
+            },
+        ];
+        const adapter = createStorageAdapter({
+            settings: {
+                mytoken: 'stable-token',
+                profileToken: 'stable-token',
+                enableFlagEmoji: false,
+                enableTrafficNode: false,
+            },
+            subscriptions,
+            profiles: [
+                {
+                    id: 'profile-expired',
+                    name: 'Expired Profile',
+                    enabled: true,
+                    expiresAt: new Date(Date.now() - 3600 * 1000).toISOString(),
+                    subscriptions: ['sub-expired'],
+                    manualNodes: [],
+                },
+            ],
+        });
+        adapter.store.set('node_cache_token_stable-token', {
+            nodes: 'trojan://leaked@expired.example.com:443#Leaked-Expired\n',
+            timestamp: Date.now(),
+            nodeCount: 1,
+            sources: ['Expired Airport'],
+            sourceKeys: ['sub-expired'],
+        });
+        adapter.store.set('node_cache_profile_profile-expired', {
+            nodes: 'trojan://leaked@profile.example.com:443#Leaked-Profile\n',
+            timestamp: Date.now(),
+            nodeCount: 1,
+            sources: ['Expired Airport'],
+        });
+        createAdapter.mockReturnValue(adapter);
+        vi.stubGlobal('fetch', vi.fn());
+
+        const logSpy = silenceExpectedRequestLogs();
+        try {
+            const { handleMisubRequest } =
+                await import('../../functions/modules/subscription/main-handler.js');
+
+            const tokenRes = await handleMisubRequest({
+                request: new Request('https://misub.example/stable-token?target=nodes', {
+                    headers: { 'User-Agent': 'ClashMeta' },
+                }),
+                env: {},
+                waitUntil: vi.fn(),
+            });
+            const tokenText = await tokenRes.text();
+            expect(tokenText).not.toContain('Leaked-Expired');
+            expect(tokenText.trim()).toBe('');
+            expect(adapter.store.has('node_cache_token_stable-token')).toBe(false);
+
+            const profileRes = await handleMisubRequest({
+                request: new Request(
+                    'https://misub.example/stable-token/profile-expired?target=clash&builtin=true',
+                    {
+                        headers: { 'User-Agent': 'ClashMeta' },
+                    }
+                ),
+                env: {},
+                waitUntil: vi.fn(),
+            });
+            const profileText = await profileRes.text();
+            expect(profileRes.headers.get('X-Cache-Status')).toBe('BYPASS');
+            expect(profileText).not.toContain('Leaked-Profile');
+        } finally {
+            logSpy.mockRestore();
         }
     });
 });

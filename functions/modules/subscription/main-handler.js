@@ -18,11 +18,11 @@ import { createDisguiseResponse } from '../disguise-page.js';
 import {
     generateCacheKey,
     setCache,
-    isSuspiciousNodeCountDrop,
-    isLikelyPartialAggregateNodeList,
+    getFallbackCache,
+    clearCache,
 } from '../../services/node-cache-service.js';
 import { resolveRequestContext } from './request-context.js';
-import { resolveNodeListWithCache } from './cache-manager.js';
+import { resolveNodeListWithCache, isCacheCompatibleWithSources } from './cache-manager.js';
 import { ProcessorService } from '../../services/processor-service.js';
 import { logAccessSuccess, shouldSkipLogging as shouldSkipAccessLog } from './access-logger.js';
 import {
@@ -77,9 +77,7 @@ export function isSubscriptionExpired(sub, nowSeconds = Math.floor(Date.now() / 
     if (!sub || typeof sub !== 'object') return false;
     if (sub.expiresAt) {
         const rawTs =
-            typeof sub.expiresAt === 'number'
-                ? sub.expiresAt
-                : new Date(sub.expiresAt).getTime();
+            typeof sub.expiresAt === 'number' ? sub.expiresAt : new Date(sub.expiresAt).getTime();
         const expTime = rawTs > 1e11 ? Math.floor(rawTs / 1000) : rawTs;
         if (
             Number.isFinite(expTime) &&
@@ -91,11 +89,7 @@ export function isSubscriptionExpired(sub, nowSeconds = Math.floor(Date.now() / 
     }
     const rawExpire = Number(sub.userInfo?.expire || 0);
     const expire = rawExpire > 1e11 ? Math.floor(rawExpire / 1000) : rawExpire;
-    if (
-        Number.isFinite(expire) &&
-        expire >= MIN_VALID_TIMESTAMP_SECONDS &&
-        expire < nowSeconds
-    ) {
+    if (Number.isFinite(expire) && expire >= MIN_VALID_TIMESTAMP_SECONDS && expire < nowSeconds) {
         return true;
     }
     return false;
@@ -644,6 +638,7 @@ export async function handleMisubRequest(context) {
     let targetMisubs;
     let subName = config.FileName;
     let isProfileExpired = false; // Moved declaration here
+    let skippedExpiredCount = 0;
 
     // Use a valid, non-routable Shadowsocks URL so clients can display the
     // expiration notice as a node instead of dropping a comment line.
@@ -728,6 +723,7 @@ export async function handleMisubRequest(context) {
                             const sub = isObject ? { ...baseSub, ...item } : baseSub;
                             targetMisubs.push(sub);
                         } else if (baseSub && isExpired) {
+                            skippedExpiredCount++;
                             console.log(
                                 `[MiSub Expiration Shield] Skipped expired subscription: ${baseSub.name || id} (expired at ${baseSub.userInfo?.expire})`
                             );
@@ -787,9 +783,15 @@ export async function handleMisubRequest(context) {
             );
         }
         const shouldFilterExpired = config.autoFilterExpiredSubscriptions !== false;
-        targetMisubs = allMisubs.filter(
-            (s) => s.enabled && (!shouldFilterExpired || !isSubscriptionExpired(s))
-        );
+        targetMisubs = [];
+        for (const s of allMisubs) {
+            if (!s?.enabled) continue;
+            if (shouldFilterExpired && isSubscriptionExpired(s)) {
+                skippedExpiredCount++;
+                continue;
+            }
+            targetMisubs.push(s);
+        }
     }
 
     // 使用统一的确定目标格式的方法（此方法中包含了处理各类客户端如 Surge 等对应版本的最新支持规则）
@@ -906,7 +908,17 @@ export async function handleMisubRequest(context) {
         url.searchParams.has('nocache') ||
         url.searchParams.has('debug');
 
-    // 定义刷新函数（用于后台刷新）
+    const activeSourceKeys = targetMisubs
+        .filter(
+            (sub) =>
+                sub?.enabled !== false &&
+                typeof sub?.url === 'string' &&
+                /^https?:\/\//i.test(sub.url) &&
+                !/^https?:\/\/[^/?#]+:\d+\/?#/i.test(sub.url)
+        )
+        .map((sub) => sub.id || sub.url);
+
+    // 定义刷新函数（用于同步或后台刷新）
     const refreshNodes = async (isBackground = false) => {
         const isDebugToken = token === 'b0b422857bb46aba65da8234c84f38c6';
         // 组合节点列表
@@ -1047,36 +1059,31 @@ export async function handleMisubRequest(context) {
                 ruleLevel: ruleLevel || generationSettings.ruleLevel,
             }
         );
+        if (isProfileExpired) {
+            return freshNodes;
+        }
         const sourceNames = targetMisubs
             .filter((s) => typeof s?.url === 'string' && s.url.startsWith('http'))
             .map((s) => s.name || s.url);
-        // 仅在至少一个订阅源真正从远程拉取成功时才刷新缓存时间
-        // 如果没有 HTTP 订阅源（纯手动节点/过期订阅组），则始终写入缓存
         const stats = context.generationStats;
-        if (!stats?.sourceCount || stats.upstreamSuccessCount > 0) {
-            const cacheSaved = await setCache(storageAdapter, cacheKey, freshNodes, sourceNames);
-            const freshNodeCount = freshNodes.split('\n').filter((line) => line.trim()).length;
-            const existingCache = cacheSaved ? null : await storageAdapter.get(cacheKey);
-            const existingNodeCount =
-                existingCache?.nodeCount ||
-                String(existingCache?.nodes || '')
-                    .split('\n')
-                    .filter((line) => line.trim()).length;
-            if (
-                !cacheSaved &&
-                (isSuspiciousNodeCountDrop(existingNodeCount, freshNodeCount) ||
-                    isLikelyPartialAggregateNodeList(freshNodes))
-            ) {
-                if (
-                    existingCache?.nodes &&
-                    String(existingCache.nodes).trim() &&
-                    !isLikelyPartialAggregateNodeList(existingCache.nodes)
-                ) {
-                    console.warn(
-                        '[MiSub Cache] Serving preserved aggregate cache after rejecting a suspicious refresh'
-                    );
-                    return existingCache.nodes;
-                }
+        const existingCache = await getFallbackCache(storageAdapter, cacheKey);
+        const sourceMismatch =
+            Boolean(existingCache) &&
+            !isCacheCompatibleWithSources(existingCache, activeSourceKeys, skippedExpiredCount > 0);
+
+        if (!stats?.sourceCount && skippedExpiredCount > 0 && !freshNodes.trim()) {
+            // 所有 HTTP 订阅均已过期且无手动节点时，清理旧聚合缓存，避免泄漏已过期节点
+            await clearCache(storageAdapter, cacheKey);
+        } else if (!stats?.sourceCount || stats.upstreamSuccessCount > 0) {
+            // 多上游部分失败时，不以不完整结果覆盖已存在的健康同源缓存
+            const partialFailureWithHealthyCache = Boolean(
+                stats?.sourceCount > 0 && stats?.failCount > 0 && existingCache && !sourceMismatch
+            );
+            if (!partialFailureWithHealthyCache) {
+                await setCache(storageAdapter, cacheKey, freshNodes, sourceNames, {
+                    sourceKeys: activeSourceKeys,
+                    allowShrink: Boolean(sourceMismatch && (stats?.failCount || 0) === 0),
+                });
             }
         }
         return freshNodes;
@@ -1096,15 +1103,27 @@ export async function handleMisubRequest(context) {
             (sub) => sub?.enabled && typeof sub?.url === 'string' && !sub.url.startsWith('http')
         ).length;
 
-    const { combinedNodeList, cacheHeaders } = await resolveNodeListWithCache({
+    const { combinedNodeList, cacheHeaders, usedFallback } = await resolveNodeListWithCache({
         storageAdapter,
         cacheKey,
         forceRefresh,
+        skipCache: isProfileExpired,
         refreshNodes,
         context,
         targetMisubsCount: targetMisubs.length,
         expectedNodeCount: expectedRemoteNodeCount,
+        activeSourceKeys,
+        hasExpiredFilteredSubs: skippedExpiredCount > 0,
     });
+
+    if (usedFallback && context.currentSubscriptionRuntimeInfo) {
+        // 若当前请求最终使用聚合缓存兜底，清除失败单源写入的空 runtimeInfo，保留流量/到期头信息
+        for (const [key, info] of Object.entries(context.currentSubscriptionRuntimeInfo)) {
+            if (info && info.nodeCount === 0 && info.userInfo === null) {
+                delete context.currentSubscriptionRuntimeInfo[key];
+            }
+        }
+    }
 
     console.log(`[MiSub Nodes] Count/Length: ${combinedNodeList ? combinedNodeList.length : 0}`);
 
@@ -1136,6 +1155,7 @@ export async function handleMisubRequest(context) {
             currentProfile?.expiresAt
         );
         const nodeHeaders = {
+            ...cacheHeaders,
             'Content-Type': 'text/plain; charset=utf-8',
             'Cache-Control': 'no-store, no-cache',
             'X-MiSub-Mode': 'node-export-plain',
@@ -1218,6 +1238,9 @@ export async function handleMisubRequest(context) {
                         );
                     }
                     Object.entries(rendered.headers || {}).forEach(([key, value]) =>
+                        responseHeaders.set(key, value)
+                    );
+                    Object.entries(cacheHeaders).forEach(([key, value]) =>
                         responseHeaders.set(key, value)
                     );
                     return new Response(rendered.content, { headers: responseHeaders });
@@ -1387,7 +1410,7 @@ export async function handleMisubRequest(context) {
                 headers: resultHeaders,
             } = await ProcessorService.renderOutput({
                 targetFormat,
-                combinedNodeList,
+                combinedNodeList: isProfileExpired ? DEFAULT_EXPIRED_NODE + '\n' : combinedNodeList,
                 subName,
                 config,
                 builtinOptions,

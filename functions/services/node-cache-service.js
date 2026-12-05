@@ -4,15 +4,18 @@
  * @author MiSub Team
  */
 
+import { NODE_PROTOCOL_REGEX, isLocalProxyEndpoint } from '../utils/node-utils.js';
+
 /**
  * 缓存配置
- * 策略：仅首次缓存 - 首次同步获取，后续返回缓存+后台刷新
+ * 策略：优先命中新鲜/可用期缓存 + 后台刷新；超期或刷新失败时保留 FALLBACK_TTL 内的最近可用缓存兜底
  */
 const CACHE_CONFIG = {
     KEY_PREFIX: 'node_cache_', // 缓存键前缀
     FRESH_TTL: 3 * 60 * 1000, // 新鲜期：3 分钟（命中时不触发后台刷新）
     STALE_TTL: 60 * 60 * 1000, // 可用期：1 小时（超过后同步获取）
-    MAX_AGE: 12 * 60 * 60 * 1000, // 最大缓存时间：12 小时
+    MAX_AGE: 12 * 60 * 60 * 1000, // 最大缓存时间：12 小时（超过后先同步刷新，失败可兜底）
+    FALLBACK_TTL: 7 * 24 * 60 * 60 * 1000, // 兜底保留期：7 天（防止 KV 提前硬删除导致上游故障时节点清零）
     BACKGROUND_REFRESH_TIMEOUT: 25000, // 后台刷新超时：25 秒
 };
 
@@ -20,6 +23,14 @@ const CACHE_CONFIG = {
 // a previously healthy large cache from being replaced by that partial result.
 const SHRINK_PROTECTION_MIN_CACHED_NODES = 10;
 const SHRINK_PROTECTION_MAX_RATIO = 0.3;
+
+export function countRealProxyLines(nodes) {
+    return String(nodes || '')
+        .split(/\r?\n+/)
+        .map((line) => line.trim())
+        .filter((line) => line && NODE_PROTOCOL_REGEX.test(line) && !isLocalProxyEndpoint(line))
+        .length;
+}
 
 export function isSuspiciousNodeCountDrop(previousCount, nextCount) {
     const previous = Number(previousCount);
@@ -103,15 +114,45 @@ export async function getCache(storageAdapter, cacheKey) {
 }
 
 /**
+ * 读取可用于失败兜底的保留缓存（即使已超过 MAX_AGE，只要仍在 FALLBACK_TTL 内且有节点即可返回）
+ * @param {Object} storageAdapter - 存储适配器
+ * @param {string} cacheKey - 缓存键
+ * @returns {Promise<CacheEntry|null>}
+ */
+export async function getFallbackCache(storageAdapter, cacheKey) {
+    try {
+        const cached = await storageAdapter.get(cacheKey);
+        if (!cached || !String(cached.nodes || '').trim()) {
+            return null;
+        }
+
+        if (Number.isFinite(cached.timestamp)) {
+            const age = Date.now() - cached.timestamp;
+            if (age >= CACHE_CONFIG.FALLBACK_TTL) {
+                return null;
+            }
+        }
+
+        return cached;
+    } catch (error) {
+        console.warn('[Cache] Failed to read fallback cache:', error);
+        return null;
+    }
+}
+
+/**
  * 设置缓存
  * @param {Object} storageAdapter - 存储适配器
  * @param {string} cacheKey - 缓存键
  * @param {string} nodes - 节点列表字符串
  * @param {string[]} sources - 来源订阅名称列表
+ * @param {Object} [options] - 可选参数 { allowShrink, sourceKeys }
  * @returns {Promise<boolean>}
  */
-export async function setCache(storageAdapter, cacheKey, nodes, sources = []) {
+export async function setCache(storageAdapter, cacheKey, nodes, sources = [], options = {}) {
     try {
+        const allowShrink = options?.allowShrink === true;
+        const sourceKeys = Array.isArray(options?.sourceKeys) ? options.sourceKeys : undefined;
         const nodeCount = nodes.split('\n').filter((line) => line.trim()).length;
         if (isLikelyPartialAggregateNodeList(nodes)) {
             console.warn(
@@ -133,7 +174,17 @@ export async function setCache(storageAdapter, cacheKey, nodes, sources = []) {
                 return false;
             }
         }
-        if (isSuspiciousNodeCountDrop(existingNodeCount, nodeCount)) {
+        if (
+            !allowShrink &&
+            countRealProxyLines(existing?.nodes) > 0 &&
+            countRealProxyLines(nodes) === 0
+        ) {
+            console.warn(
+                `[Cache] Refusing to overwrite cache ${cacheKey} with zero real proxy nodes`
+            );
+            return false;
+        }
+        if (!allowShrink && isSuspiciousNodeCountDrop(existingNodeCount, nodeCount)) {
             console.warn(
                 `[Cache] Refusing to overwrite cache ${cacheKey} after suspicious node-count drop (${existingNodeCount} -> ${nodeCount})`
             );
@@ -145,10 +196,11 @@ export async function setCache(storageAdapter, cacheKey, nodes, sources = []) {
             timestamp: Date.now(),
             nodeCount,
             sources,
+            ...(sourceKeys ? { sourceKeys } : {}),
         };
 
-        // 计算 TTL（秒），使用 MAX_AGE 作为过期时间
-        const ttlSeconds = Math.ceil(CACHE_CONFIG.MAX_AGE / 1000);
+        // 使用 FALLBACK_TTL 作为 KV 存储 TTL，确保超过 MAX_AGE 后仍可用于上游故障兜底
+        const ttlSeconds = Math.ceil(CACHE_CONFIG.FALLBACK_TTL / 1000);
 
         // 尝试使用 KV 原生 TTL
         if (storageAdapter.kv && typeof storageAdapter.kv.put === 'function') {
@@ -175,17 +227,24 @@ export async function setCache(storageAdapter, cacheKey, nodes, sources = []) {
 export function triggerBackgroundRefresh(context, refreshFn) {
     if (context && typeof context.waitUntil === 'function') {
         // 使用 waitUntil 在响应后继续执行
+        let timeoutId = null;
         const refreshPromise = Promise.race([
-            refreshFn(),
-            new Promise((_, reject) =>
-                setTimeout(
+            (async () => refreshFn())(),
+            new Promise((_, reject) => {
+                timeoutId = setTimeout(
                     () => reject(new Error('Background refresh timeout')),
                     CACHE_CONFIG.BACKGROUND_REFRESH_TIMEOUT
-                )
-            ),
-        ]).catch((error) => {
-            console.warn('[Cache] Background refresh failed:', error.message);
-        });
+                );
+            }),
+        ])
+            .catch((error) => {
+                console.warn('[Cache] Background refresh failed:', error.message);
+            })
+            .finally(() => {
+                if (timeoutId !== null) {
+                    clearTimeout(timeoutId);
+                }
+            });
 
         context.waitUntil(refreshPromise);
     } else {

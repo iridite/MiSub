@@ -408,10 +408,19 @@ export function createTimeoutFetch(input, init = {}, timeout = 10000) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
 
-    // 分离 cf 选项：cf 是 Cloudflare Workers fetch 特有的选项，
+    // 分离 cf 与外部 signal：cf 是 Cloudflare Workers fetch 特有的选项，
     // 不属于标准 RequestInit，不应传入 Request 构造器。
-    // 将其直接传给 fetch() 的第二参数，Cloudflare 环境正常生效，Node.js 环境安全忽略。
-    const { cf, ...requestInit } = init;
+    const { cf, signal: externalSignal, ...requestInit } = init;
+    const onExternalAbort = () => controller.abort(externalSignal?.reason);
+    if (externalSignal) {
+        if (externalSignal.aborted) {
+            clearTimeout(timeoutId);
+            controller.abort(externalSignal.reason);
+        } else {
+            externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+    }
+
     const request = new Request(input, {
         ...requestInit,
         signal: controller.signal,
@@ -420,6 +429,9 @@ export function createTimeoutFetch(input, init = {}, timeout = 10000) {
 
     return fetchPromise.finally(() => {
         clearTimeout(timeoutId);
+        if (externalSignal) {
+            externalSignal.removeEventListener('abort', onExternalAbort);
+        }
     });
 }
 

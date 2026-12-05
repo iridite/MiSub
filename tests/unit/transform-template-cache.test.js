@@ -81,13 +81,17 @@ describe('Transform template cache', () => {
 
         await fetchTransformTemplate(storage, 'https://example.com/template.yaml');
 
-        expect(fetch).toHaveBeenCalledWith('https://example.com/template.yaml', {
-            headers: {
-                'User-Agent': 'MiSub-Template-Fetch/1.0',
-                'If-None-Match': '"cached"',
-                'If-Modified-Since': 'Wed, 13 May 2026 00:00:00 GMT',
-            },
-        });
+        expect(fetch).toHaveBeenCalledWith(
+            'https://example.com/template.yaml',
+            expect.objectContaining({
+                headers: {
+                    'User-Agent': 'MiSub-Template-Fetch/1.0',
+                    'If-None-Match': '"cached"',
+                    'If-Modified-Since': 'Wed, 13 May 2026 00:00:00 GMT',
+                },
+                signal: expect.any(AbortSignal),
+            })
+        );
     });
 
     it('reads revalidation settings from storage adapter env when available', async () => {
@@ -217,5 +221,57 @@ describe('Transform template cache', () => {
         await expect(
             fetchTransformTemplate(storage, 'https://example.com/template.yaml')
         ).rejects.toThrow('Template fetch failed: HTTP 503');
+    });
+
+    it('falls back to cached template past 12h node-cache MAX_AGE when still within template maxAgeSeconds', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => new Response('upstream failure', { status: 502 }))
+        );
+        const storage = createStorage({
+            nodes: 'stale-20h-template',
+            timestamp: Date.now() - 20 * 60 * 60 * 1000,
+        });
+
+        try {
+            const result = await fetchTransformTemplate(
+                storage,
+                'https://example.com/template.yaml'
+            );
+            expect(result).toBe('stale-20h-template');
+        } finally {
+            warnSpy.mockRestore();
+        }
+    });
+
+    it('falls back to cached template when remote fetch times out via AbortSignal', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(
+                (_url, init) =>
+                    new Promise((_resolve, reject) => {
+                        init?.signal?.addEventListener('abort', () => {
+                            const err = new Error('The operation was aborted');
+                            err.name = 'AbortError';
+                            reject(err);
+                        });
+                    })
+            )
+        );
+        const storage = createStorage({
+            nodes: 'cached-on-timeout',
+            timestamp: Date.now() - 10 * 60 * 1000,
+        });
+
+        try {
+            const promise = fetchTransformTemplate(storage, 'https://example.com/template.yaml');
+            await vi.advanceTimersByTimeAsync(8500);
+            const result = await promise;
+            expect(result).toBe('cached-on-timeout');
+        } finally {
+            warnSpy.mockRestore();
+        }
     });
 });
