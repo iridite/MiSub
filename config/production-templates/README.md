@@ -20,7 +20,7 @@
 
 - **低误杀广告底座**：统一采用 [`AWAvenue-Ads-Rule-Clash-Only.Ads.mrs`](https://github.com/TG-Twilight/AWAvenue-Ads-Rule)，移除高误杀或已停更上游库（`blackmatrix7`、`217heidai`、`Lanlan13-14`）。
 - **上游自动兜底国内直连**：通过 [`MetaCubeX/meta-rules-dat`](https://github.com/MetaCubeX/meta-rules-dat) 原生 `.mrs`（`private`、`apple`、`bytedance`、`cn`、`geoip/cn`）与 DNS `fake-ip-filter` 中的 `geosite:cn` + `geosite:bytedance`，自动跟踪豆包/字节、微信、微信读书等国内域名变更，不再手写维护长白名单。
-- **专有服务粘性单出口**：AI 与 Google（`category-ai-chat-!cn.mrs` + `google.mrs`）统一走日本粘性出口，Telegram（`geosite/telegram.mrs` + `geoip/telegram.mrs`）统一走新加坡粘性出口，避免跨区漂移触发风控。
+- **专有服务粘性单出口**：AI 与 Google（`category-ai-chat-!cn.mrs` + `google.mrs`）统一走日本粘性出口，避免跨区漂移或香港区域风控触发拦截；Telegram 与其他一般境外流量统一自然落入 `🐟 兜底` 代理策略，不再单设分流组与额外 `.mrs` 规则集。
 - **不可变 SHA 钉死防缓存滞后**：Git 源码 `.ini` 中保留 `@main` 便于阅读与本地巡检；每次部署由 `sync-production-config.mjs` 自动将 `https://cdn.jsdelivr.net/gh/iridite/MiSub@main/public-src/rules/` 改写为当前提交的 `@<40-char-sha>`，彻底消除 jsDelivr 分支缓存滞后。
 
 ## 日常修改与发布流程
