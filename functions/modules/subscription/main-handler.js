@@ -51,6 +51,11 @@ import {
 } from './template-pipeline.js';
 import { getBuiltinTemplate } from './builtin-template-registry.js';
 import { assertPublicNetworkUrl } from '../security-utils.js';
+import {
+    isTailscaleEntryToken,
+    resolveTailscaleOptions,
+    stripTailscaleQueryParams,
+} from './tailscale-injection.js';
 
 function maskSensitiveLogValue(value) {
     const text = String(value ?? '');
@@ -437,6 +442,10 @@ export function buildExternalSubconverterUrl({
             'refresh',
             'nocache',
             'debug',
+            'ts',
+            'ts_key',
+            'ts_host',
+            'ts_auth',
         ];
         paramsToClear.forEach((p) => dataSourceUrl.searchParams.delete(p));
         dataSourceUrl.searchParams.set('base64', '');
@@ -647,8 +656,9 @@ export async function handleMisubRequest(context) {
     let currentProfile = null;
 
     if (profileIdentifier) {
-        // [修正] 使用 config 變量
-        if (!token || token !== config.profileToken) {
+        // 支持标准 profileToken 与私人 Tailscale 短路径入口 TAILSCALE_ACCESS_TOKEN
+        const isTailscaleEntry = isTailscaleEntryToken(token, env);
+        if (!token || (token !== config.profileToken && !isTailscaleEntry)) {
             // [伪装加固] 不使用裸 403/403 文本响应：403 会暴露「该地址存在一个受保护的服务」，
             // 与首页的伪装行为形成差异，可被扫描器识别。改为返回伪装页（或 404），
             // 与未授权的 SPA 路由行为保持一致。
@@ -1186,6 +1196,15 @@ export async function handleMisubRequest(context) {
                     targetMisubs,
                     currentProfile?.expiresAt
                 );
+                const tailscaleOptions = resolveTailscaleOptions({
+                    searchParams: url.searchParams,
+                    userAgent: userAgentHeader,
+                    targetFormat,
+                    currentProfile,
+                    token,
+                    config,
+                    env,
+                });
                 const builtinOptions = {
                     ...resolveBuiltinRequestOptions({
                         searchParams: url.searchParams,
@@ -1209,6 +1228,7 @@ export async function handleMisubRequest(context) {
                         url.searchParams.get('dnsMode') ||
                         config.dnsMode ||
                         'clean',
+                    tailscale: tailscaleOptions,
                 };
                 const rendered = await ProcessorService.renderOutput({
                     targetFormat,
@@ -1260,7 +1280,10 @@ export async function handleMisubRequest(context) {
             backend,
             targetFormat,
             nodeList: externalNodeList,
-            requestUrl: request.url,
+            requestUrl: stripTailscaleQueryParams(request.url, {
+                replaceToken: isTailscaleEntryToken(token, env) ? token : '',
+                profileToken: config.profileToken,
+            }),
             profileSub,
             globalSub,
             userAgent: userAgentHeader,
@@ -1361,6 +1384,16 @@ export async function handleMisubRequest(context) {
     const finalEnableUdp = urlUdp !== null ? urlUdp === 'true' || urlUdp === '1' : shouldEnableUdp;
     const finalEnableTfo = urlTfo === 'true' || urlTfo === '1';
 
+    const tailscaleOptions = resolveTailscaleOptions({
+        searchParams: url.searchParams,
+        userAgent: userAgentHeader,
+        targetFormat,
+        currentProfile,
+        token,
+        config,
+        env,
+    });
+
     const builtinOptions = {
         ...resolveBuiltinRequestOptions({
             searchParams: url.searchParams,
@@ -1382,6 +1415,7 @@ export async function handleMisubRequest(context) {
             url.searchParams.get('dnsMode') ||
             config.dnsMode ||
             'clean',
+        tailscale: tailscaleOptions,
     };
 
     const managedConfigUrl = buildManagedConfigUrl(request.url);

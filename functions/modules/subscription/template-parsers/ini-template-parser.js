@@ -223,6 +223,7 @@ export function parseIniTemplate(templateText, options = {}) {
             enableUdp: Boolean(options.enableUdp),
             customDnsOverride: options.customDnsOverride || '',
             dnsMode: options.dnsMode || 'clean',
+            tailscale: options.tailscale || null,
         },
         extras: parsedChainProxy.length > 0 ? { chainProxy: parsedChainProxy } : {},
     });

@@ -20,6 +20,7 @@ import { base64EncodeUtf8 } from '../modules/utils.js';
 import yaml from 'js-yaml';
 import { urlsToClashProxies } from '../utils/url-to-clash.js';
 import { resolveSafeDnsConfig } from '../modules/subscription/safe-dns.js';
+import { applyTailscaleInjection } from '../modules/subscription/tailscale-injection.js';
 
 function getTemplateExtension(templateUrl) {
     const raw = typeof templateUrl === 'string' ? templateUrl.trim() : '';
@@ -89,7 +90,7 @@ export function renderClashYamlProfileTemplate(templateText, nodeList, options =
     const proxies = urlsToClashProxies(nodeUrls, options).map(stripInternalProxyFields);
     deduplicateProxyNames(proxies);
 
-    return yaml.dump(
+    const assembled = applyTailscaleInjection(
         {
             ...config,
             'allow-lan': false,
@@ -103,6 +104,14 @@ export function renderClashYamlProfileTemplate(templateText, nodeList, options =
             }),
             proxies,
         },
+        {
+            tailscale: options.tailscale,
+            isStash: Boolean(options.isStash),
+        }
+    );
+
+    return yaml.dump(
+        assembled,
         {
             indent: 2,
             lineWidth: -1,
@@ -226,6 +235,7 @@ export class ProcessorService {
                     isStash: Boolean(builtinOptions.isStash),
                     customDnsOverride: builtinOptions.customDnsOverride || '',
                     dnsMode: builtinOptions.dnsMode || 'clean',
+                    tailscale: builtinOptions.tailscale || null,
                 };
 
                 switch (targetFormat) {

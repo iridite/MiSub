@@ -9,6 +9,12 @@
  * 模板可以追加规则，但不能取消这两条。
  */
 
+import {
+    applyTailscaleInjection,
+    DESKTOP_TAILSCALE_DIRECT_RULE,
+    TAILSCALE_MODES,
+} from './tailscale-injection.js';
+
 export function buildMihomoSnifferConfig() {
     return {
         enable: true,
@@ -54,14 +60,22 @@ export function applyClashHardening(config, options = {}) {
         hardened.sniffer = buildMihomoSnifferConfig();
     }
 
-    if (options.enablePrivateRules === false) return hardened;
-
-    const rules = Array.isArray(config.rules) ? config.rules.map(String) : [];
-    const present = new Set(rules);
-    const missing = PRIVATE_NETWORK_RULES.filter((rule) => !present.has(rule));
-    if (missing.length > 0) {
-        hardened.rules = [...missing, ...(Array.isArray(config.rules) ? config.rules : [])];
+    if (options.enablePrivateRules !== false) {
+        const skipCidrDirect =
+            options.tailscale?.enabled && options.tailscale?.mode === TAILSCALE_MODES.MOBILE;
+        const candidatePrivateRules = skipCidrDirect
+            ? PRIVATE_NETWORK_RULES.filter((rule) => rule !== DESKTOP_TAILSCALE_DIRECT_RULE)
+            : PRIVATE_NETWORK_RULES;
+        const rules = Array.isArray(config.rules) ? config.rules.map(String) : [];
+        const present = new Set(rules);
+        const missing = candidatePrivateRules.filter((rule) => !present.has(rule));
+        if (missing.length > 0) {
+            hardened.rules = [...missing, ...(Array.isArray(config.rules) ? config.rules : [])];
+        }
     }
 
-    return hardened;
+    return applyTailscaleInjection(hardened, {
+        tailscale: options.tailscale,
+        isStash: Boolean(options.isStash),
+    });
 }

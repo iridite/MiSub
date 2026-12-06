@@ -19,6 +19,7 @@ export function createUnifiedTemplateModel(input = {}) {
             enableUdp: Boolean(input.settings?.enableUdp),
             customDnsOverride: input.settings?.customDnsOverride || '',
             dnsMode: input.settings?.dnsMode || 'clean',
+            tailscale: input.settings?.tailscale || null,
         },
         extras: typeof input.extras === 'object' && input.extras !== null ? input.extras : {},
     };

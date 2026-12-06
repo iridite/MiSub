@@ -258,6 +258,8 @@ export function generateBuiltinClashConfig(nodeList, options = {}) {
         const hardenedConfig = applyClashHardening(config, {
             enableSniffer: enableMihomoSyntax && !isStashClientFlag,
             enablePrivateRules: !isHiddifyClient,
+            isStash: isStashClientFlag,
+            tailscale: options.tailscale,
         });
 
         let yamlStr = yaml.dump(hardenedConfig, {

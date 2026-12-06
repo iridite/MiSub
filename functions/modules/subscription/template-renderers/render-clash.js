@@ -309,6 +309,8 @@ export function renderClashFromTemplateModel(model) {
     // 私网直连与域名还原是模板无法取消的不变量，只在生成出口统一加。
     const hardenedConfig = applyClashHardening(config, {
         enableSniffer: Boolean(normalizedModel.meta?.isMeta) && !isStash,
+        isStash,
+        tailscale: normalizedModel.settings?.tailscale,
     });
 
     let yamlStr = yaml.dump(hardenedConfig, {
