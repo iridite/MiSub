@@ -19,7 +19,7 @@ import {
 const TEST_PROFILE_TOKEN = 'priv-profile-token';
 const TEST_MY_TOKEN = 'default-sub-token';
 const TEST_ACCESS_TOKEN = 'my-private-ts-entry';
-const TEST_AUTH_KEY = 'tskey-auth-fake-test-secret-key';
+const TEST_AUTH_KEY = 'mock-tailscale-auth-credential';
 
 const sampleProxies = [
     {
