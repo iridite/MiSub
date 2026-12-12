@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import yaml from 'js-yaml';
 import {
+    DESKTOP_BROWSER_WEBRTC_BLOCK_RULES,
+    DESKTOP_P2P_DIRECT_RULES,
     PRIVATE_NETWORK_RULES,
+    STASH_WEBRTC_PORT_BLOCK_RULES,
+    WEBRTC_STUN_BLOCK_RULES,
     applyClashHardening,
     buildMihomoSnifferConfig,
 } from '../../functions/modules/subscription/clash-hardening.js';
-import { DEFAULT_DNS_LISTEN, resolveSafeDnsConfig } from '../../functions/modules/subscription/safe-dns.js';
+import {
+    DEFAULT_DNS_LISTEN,
+    resolveSafeDnsConfig,
+} from '../../functions/modules/subscription/safe-dns.js';
 import { renderClashFromIniTemplate } from '../../functions/modules/subscription/template-pipeline.js';
 
 const proxies = [
@@ -48,8 +55,9 @@ describe('clash hardening invariants', () => {
         const config = { rules: ['IP-CIDR,10.0.0.0/8,DIRECT,no-resolve', 'MATCH,兜底'] };
         const hardened = applyClashHardening(config);
 
-        expect(hardened.rules.filter((rule) => rule === 'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve'))
-            .toHaveLength(1);
+        expect(
+            hardened.rules.filter((rule) => rule === 'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve')
+        ).toHaveLength(1);
     });
 
     it('can leave the rule list untouched for clients that only accept pure MATCH', () => {
@@ -104,5 +112,28 @@ describe('clash hardening invariants', () => {
         expect(parsed.rules.slice(0, PRIVATE_NETWORK_RULES.length)).toEqual([
             ...PRIVATE_NETWORK_RULES,
         ]);
+    });
+
+    it('blocks browser WebRTC STUN leaks while keeping EasyTier/P2P DIRECT on desktop and stays Stash-safe on mobile', () => {
+        const desktop = applyClashHardening({ rules: ['MATCH,🐟 兜底'] }, { isStash: false });
+        const expectedDesktopHead = [
+            ...PRIVATE_NETWORK_RULES,
+            ...DESKTOP_P2P_DIRECT_RULES,
+            ...DESKTOP_BROWSER_WEBRTC_BLOCK_RULES,
+            ...WEBRTC_STUN_BLOCK_RULES,
+        ];
+        expect(desktop.rules.slice(0, expectedDesktopHead.length)).toEqual(expectedDesktopHead);
+        expect(desktop.rules.at(-1)).toBe('MATCH,🐟 兜底');
+        expect(applyClashHardening(desktop, { isStash: false }).rules).toEqual(desktop.rules);
+
+        const stash = applyClashHardening({ rules: ['MATCH,🐟 兜底'] }, { isStash: true });
+        const expectedStashHead = [
+            ...PRIVATE_NETWORK_RULES,
+            ...WEBRTC_STUN_BLOCK_RULES,
+            ...STASH_WEBRTC_PORT_BLOCK_RULES,
+        ];
+        expect(stash.rules.slice(0, expectedStashHead.length)).toEqual(expectedStashHead);
+        expect(stash.rules.some((r) => /PROCESS-NAME|AND,/.test(r))).toBe(false);
+        expect(stash.rules.at(-1)).toBe('MATCH,🐟 兜底');
     });
 });

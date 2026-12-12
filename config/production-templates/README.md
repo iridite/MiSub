@@ -8,7 +8,7 @@
 
 | 路径 | 职责 |
 | :--- | :--- |
-| [`public-src/rules/custom-direct.list`](../../public-src/rules/custom-direct.list) | 自维护不可约直连核（仅 7 条：个人域名、3 个微信静态 CDN 误杀域、STUN 端口 `3478`/`19302`） |
+| [`public-src/rules/custom-direct.list`](../../public-src/rules/custom-direct.list) | 自维护不可约直连核（个人域名、3 个微信静态 CDN 误杀域、EasyTier 专用 STUN 域；禁止裸放行 `3478`/`19302` 以免浏览器 WebRTC 泄漏） |
 | [`config/production-templates/manifest.json`](./manifest.json) | 模板清单，声明需同步至 KV 的 `.ini` 与 DNS 覆写文件 |
 | [`config/production-templates/mrs-cn-core.ini`](./mrs-cn-core.ini) | 桌面端规则模板（完整 MRS） |
 | [`config/production-templates/mrs-cn-lite.ini`](./mrs-cn-lite.ini) | 移动端规则模板（Lite MRS，兼容 Stash 5.0） |

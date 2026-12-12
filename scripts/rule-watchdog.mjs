@@ -249,7 +249,15 @@ async function checkDnsOverride() {
     if (parsed?.dns?.ipv6 !== false) {
         throw new Error('custom-dns-override.yaml must keep dns.ipv6: false');
     }
-    for (const req of ['geosite:private', 'geosite:category-ntp', 'geosite:cn', 'geosite:bytedance']) {
+    for (const req of [
+        'geosite:private',
+        'geosite:category-ntp',
+        'geosite:cn',
+        'geosite:bytedance',
+        '+.tailscale.com',
+        '+.tailscale.io',
+        '+.ts.net',
+    ]) {
         if (!filter.includes(req)) {
             throw new Error(`custom-dns-override.yaml fake-ip-filter missing ${req}`);
         }
@@ -259,7 +267,17 @@ async function checkDnsOverride() {
             throw new Error(`Found manual Doubao workaround in fake-ip-filter: ${manualEntry}`);
         }
     }
-    console.log('✓ custom-dns-override.yaml verified (ipv6=false, geosite:cn + geosite:bytedance active)');
+    console.log(
+        '✓ custom-dns-override.yaml verified (ipv6=false, geosite:cn + geosite:bytedance + tailscale filters active)'
+    );
+
+    const customDirectRaw = await fs.readFile(path.join(ROOT, 'public-src/rules/custom-direct.list'), 'utf8');
+    if (/^\s*DST-PORT,(?:3478|19302)\b/m.test(customDirectRaw)) {
+        throw new Error(
+            'custom-direct.list must not expose bare DST-PORT,3478/19302 (causes browser WebRTC IP leak)'
+        );
+    }
+    console.log('✓ custom-direct.list verified (no bare 3478/19302 WebRTC leak rule)');
 }
 
 async function main() {
@@ -289,11 +307,11 @@ async function main() {
         const compiledLite = await loadRuleMatchers(templateRuleSets.get('mrs-cn-lite.ini'), tmpDir);
 
         const assertions = [
-            // Personal & STUN
+            // Personal & EasyTier STUN (browser WebRTC STUN must NOT fall into custom_direct)
             [{ domain: 'slarker.me', port: 443 }, '🇨🇳 国内直连'],
             [{ domain: 'nekorect.eu.org', port: 443 }, '🇨🇳 国内直连'],
             [{ domain: 'stun.hot-chilli.net', port: 3478 }, '🇨🇳 国内直连'],
-            [{ domain: 'stun1.l.google.com', port: 19302 }, '🇨🇳 国内直连'],
+            [{ domain: 'stun1.l.google.com', port: 19302 }, '🤖 人工智能'],
             // Doubao / ByteDance voice + TTNet TNC + MSSDK (Zero manual whitelist!)
             [{ domain: 'ime-igw.doubao.com', port: 443 }, '🇨🇳 国内直连'],
             [{ domain: 'frontier100-audio-ime-quic-lf.doubao.com', port: 443 }, '🇨🇳 国内直连'],

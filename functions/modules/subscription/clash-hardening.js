@@ -43,6 +43,35 @@ export const PRIVATE_NETWORK_RULES = Object.freeze([
     'IP-CIDR6,fe80::/10,DIRECT,no-resolve',
 ]);
 
+// 桌面端 P2P 组网与原生语音客户端保留直连打洞（必须在浏览器 WebRTC 拦截前或与之互不重叠）
+export const DESKTOP_P2P_DIRECT_RULES = Object.freeze([
+    'PROCESS-NAME,easytier-core,DIRECT',
+    'AND,((OR,(PROCESS-NAME,WeChat),(PROCESS-NAME,QQ),(PROCESS-NAME,Microsoft Teams),(PROCESS-NAME,MSTeams)),(OR,(DST-PORT,3478),(DST-PORT,19302))),DIRECT',
+]);
+
+// 桌面端浏览器 WebRTC STUN 端口统一阻断，防止通过公网 STUN 暴露本地真实公网 IP
+export const DESKTOP_BROWSER_WEBRTC_BLOCK_RULES = Object.freeze([
+    'AND,((OR,(PROCESS-NAME,zen),(PROCESS-NAME,plugin-container),(PROCESS-NAME,firefox),(PROCESS-NAME,Google Chrome),(PROCESS-NAME,Google Chrome Helper),(PROCESS-NAME,Arc),(PROCESS-NAME,Safari),(PROCESS-NAME,com.apple.WebKit.Networking),(PROCESS-NAME,Brave Browser),(PROCESS-NAME,Microsoft Edge)),(OR,(DST-PORT,3478),(DST-PORT,19302))),REJECT',
+]);
+
+// 全平台（含 iOS Stash / 移动端）通用的主流浏览器 WebRTC STUN/TURN 检测服务器阻断
+export const WEBRTC_STUN_BLOCK_RULES = Object.freeze([
+    'DOMAIN,stun.cloudflare.com,REJECT',
+    'DOMAIN,turn.cloudflare.com,REJECT',
+    'DOMAIN,stun.l.google.com,REJECT',
+    'DOMAIN,stun1.l.google.com,REJECT',
+    'DOMAIN,stun2.l.google.com,REJECT',
+    'DOMAIN,stun3.l.google.com,REJECT',
+    'DOMAIN,stun4.l.google.com,REJECT',
+    'DOMAIN-SUFFIX,stun.twilio.com,REJECT',
+]);
+
+// Stash（iOS/macOS）不支持 Mihomo AND/PROCESS-NAME 复合语法，直接拦截通用 STUN 端口以防漏 IP
+export const STASH_WEBRTC_PORT_BLOCK_RULES = Object.freeze([
+    'DST-PORT,3478,REJECT',
+    'DST-PORT,19302,REJECT',
+]);
+
 /**
  * 给已经组装好的 Clash 配置对象追加加固项。
  * 规则按原顺序前插，MATCH 仍然留在最后；模板里已有的同款规则不重复添加。
@@ -61,16 +90,29 @@ export function applyClashHardening(config, options = {}) {
     }
 
     if (options.enablePrivateRules !== false) {
+        const isStash = Boolean(options.isStash);
         const skipCidrDirect =
             options.tailscale?.enabled && options.tailscale?.mode === TAILSCALE_MODES.MOBILE;
         const candidatePrivateRules = skipCidrDirect
             ? PRIVATE_NETWORK_RULES.filter((rule) => rule !== DESKTOP_TAILSCALE_DIRECT_RULE)
             : PRIVATE_NETWORK_RULES;
+        const candidateWebrtcRules = isStash
+            ? [...WEBRTC_STUN_BLOCK_RULES, ...STASH_WEBRTC_PORT_BLOCK_RULES]
+            : [
+                  ...DESKTOP_P2P_DIRECT_RULES,
+                  ...DESKTOP_BROWSER_WEBRTC_BLOCK_RULES,
+                  ...WEBRTC_STUN_BLOCK_RULES,
+              ];
         const rules = Array.isArray(config.rules) ? config.rules.map(String) : [];
-        const present = new Set(rules);
-        const missing = candidatePrivateRules.filter((rule) => !present.has(rule));
-        if (missing.length > 0) {
-            hardened.rules = [...missing, ...(Array.isArray(config.rules) ? config.rules : [])];
+        const orderedHead = [...candidatePrivateRules, ...candidateWebrtcRules];
+        const headSet = new Set(orderedHead);
+        const tail = rules.filter((rule) => !headSet.has(rule));
+        const nextRules = [...orderedHead, ...tail];
+        if (
+            nextRules.length !== rules.length ||
+            nextRules.some((rule, idx) => rule !== rules[idx])
+        ) {
+            hardened.rules = nextRules;
         }
     }
 

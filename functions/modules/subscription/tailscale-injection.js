@@ -13,6 +13,8 @@ export const DESKTOP_TUN_EXCLUDE_ADDRESSES = Object.freeze([
 
 export const DESKTOP_FAKE_IP_FILTERS = Object.freeze([
     '+.ts.net',
+    '+.tailscale.com',
+    '+.tailscale.io',
     'controlplane.tailscale.com',
 ]);
 
@@ -28,7 +30,8 @@ export const MOBILE_TAILSCALE_RULES = Object.freeze([
 export const DESKTOP_TAILSCALE_DIRECT_RULE = 'IP-CIDR,100.64.0.0/10,DIRECT,no-resolve';
 
 const HOSTNAME_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
-const MOBILE_UA_OR_PROFILE_PATTERN = /stash|flclash|clashmetaforandroid|cmfa|android|iphone|ipad|ios|mobile|移动/i;
+const MOBILE_UA_OR_PROFILE_PATTERN =
+    /stash|flclash|clashmetaforandroid|cmfa|android|iphone|ipad|ios|mobile|移动/i;
 
 function isPlainObject(value) {
     return Boolean(value) && typeof value === 'object' && !Array.isArray(value);

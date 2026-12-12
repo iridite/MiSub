@@ -26,6 +26,9 @@ dns:
     - time.windows.com
     - ntp.*.com
     - +.push.apple.com
+    - +.tailscale.com
+    - +.tailscale.io
+    - +.ts.net
     - jv.nekorect.eu.org
     - dv.nekorect.eu.org
     - "+.lan.nekorect.eu.org"

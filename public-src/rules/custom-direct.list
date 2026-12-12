@@ -10,6 +10,9 @@ DOMAIN,wxsnsdythumb.wxs.qq.com
 DOMAIN,wxa.wxs.qq.com
 DOMAIN,gvideo.qpic.cn
 
-# STUN/TURN NAT 穿透直连（防止 P2P 探测走海外代理）
-DST-PORT,3478
-DST-PORT,19302
+# EasyTier P2P NAT 穿透 STUN（显式列举而非裸放行 3478/19302，防止浏览器 WebRTC STUN 探测直连泄漏真实公网 IP）
+DOMAIN,stun.hot-chilli.net
+DOMAIN,stun.fitauto.ru
+DOMAIN,stun.radiojar.com
+DOMAIN,stun.voip.blackberry.com
+DOMAIN,fwa.lifesizecloud.com

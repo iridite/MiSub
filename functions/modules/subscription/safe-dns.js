@@ -202,6 +202,10 @@ export const DEFAULT_DNS_CONFIG = {
         'time.windows.com',
         'ntp.*.com',
         '+.push.apple.com',
+        // Tailscale 控制面与 DERP/MagicDNS 必须拿真实 IP，否则原生 tailscaled 会因 fake-ip 超时
+        '+.tailscale.com',
+        '+.tailscale.io',
+        '+.ts.net',
     ],
     'use-hosts': true,
     'use-system-hosts': true,
