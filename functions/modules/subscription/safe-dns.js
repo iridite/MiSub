@@ -281,6 +281,12 @@ export function sanitizeDnsForStash(dnsConfig) {
                 delete sanitized['nameserver-policy'][domainKey];
             }
         }
+
+        // iOS 通过 DNS-SD 发现内网服务，不要把 10/8 反查交给公共解析器。
+        const policy = sanitized['nameserver-policy'];
+        if (policy['geosite:private']) {
+            policy['+.10.in-addr.arpa'] ??= 'system';
+        }
     }
 
     if (Array.isArray(sanitized.fallback)) {

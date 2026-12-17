@@ -22,6 +22,7 @@
 
 - **低误杀广告底座**：统一采用 [`AWAvenue-Ads-Rule-Clash-Only.Ads.mrs`](https://github.com/TG-Twilight/AWAvenue-Ads-Rule)，移除高误杀或已停更上游库（`blackmatrix7`、`217heidai`、`Lanlan13-14`）。
 - **上游自动兜底国内直连**：通过 [`MetaCubeX/meta-rules-dat`](https://github.com/MetaCubeX/meta-rules-dat) 原生 `.mrs`（`private`、`apple`、`bytedance`、`cn`、`geoip/cn`）与 DNS `fake-ip-filter` 中的 `geosite:cn` + `geosite:bytedance`，自动跟踪豆包/字节、微信、微信读书等国内域名变更，不再手写维护长白名单。
+- **Stash 内网反查**：使用 `geosite:private` 解析策略时，Stash 默认通过系统 DNS 查询 `10.0.0.0/8` 的反向域名。若内网有专用解析器，可在 `nameserver-policy` 中指定 `+.10.in-addr.arpa`。
 - **AI 与 Google**：两者共用 `🤖 人工智能`，默认跟随 `🚀 节点选择`，也可单独指定地区。若客户端保留了旧选择，更新订阅后需手动将 `🤖 人工智能` 切到 `🚀 节点选择` 一次。Telegram 直接跟随 `🚀 节点选择`。
 - **故障转移**：将 `🐟 兜底` 设为 `🔯 故障转移` 后，mihomo 每 60 秒用 Google HTTPS 检查各组当前出口，按自动选择、台湾、日本、新加坡、美国的顺序选首个可用组。自动选择和地区组仍用 Cloudflare 检查节点。手动指定地区不会跨区切换。Stash 会共享同一节点的测速结果，不能据此认定它独立检测了两个站点。
 - **不可变 SHA 钉死防缓存滞后**：Git 源码 `.ini` 中保留 `@main` 便于阅读与本地巡检；每次部署由 `sync-production-config.mjs` 自动将 `https://cdn.jsdelivr.net/gh/iridite/MiSub@main/public-src/rules/` 改写为当前提交的 `@<40-char-sha>`，彻底消除 jsDelivr 分支缓存滞后。

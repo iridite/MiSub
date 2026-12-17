@@ -118,11 +118,24 @@ describe('fallback regional expansion and Stash output sanitization', () => {
             'https://223.5.5.5/dns-query',
         ]);
         expect(dns['nameserver-policy']['geosite:private']).toEqual(['223.5.5.5']);
+        expect(dns['nameserver-policy']['+.10.in-addr.arpa']).toBe('system');
         expect(dns['nameserver-policy']['geosite:geolocation-!cn']).toBeUndefined();
         expect(dns['proxy-server-nameserver']).toEqual([
             '223.5.5.5',
             'https://223.5.5.5/dns-query',
         ]);
+    });
+
+    it('preserves a dedicated private reverse resolver on Stash', () => {
+        const rendered = renderClashFromIniTemplate(SAMPLE_INI_TEMPLATE, {
+            nodeList: SAMPLE_NODE_LIST,
+            isStash: true,
+            customDnsOverride: SAMPLE_EXPLICIT_DNS_OVERRIDE.replace(
+                'nameserver-policy:',
+                'nameserver-policy:\n    "+.10.in-addr.arpa": 10.0.0.53'
+            ),
+        });
+        expect(yaml.load(rendered).dns['nameserver-policy']['+.10.in-addr.arpa']).toBe('10.0.0.53');
     });
 
     it('keeps Mihomo sniffer, tcp-concurrent, unified-delay and full DNS policy when isStash is false', () => {
@@ -142,6 +155,7 @@ describe('fallback regional expansion and Stash output sanitization', () => {
         expect(parsed.dns['respect-rules']).toBe(true);
         expect(parsed.dns['direct-nameserver']).toEqual(['https://223.5.5.5/dns-query']);
         expect(parsed.dns['cache-algorithm']).toBe('arc');
+        expect(parsed.dns['nameserver-policy']['+.10.in-addr.arpa']).toBeUndefined();
         expect(parsed.dns.nameserver).toContain('https://1.1.1.1/dns-query#🚀 节点选择');
         expect(parsed.dns['nameserver-policy']['geosite:geolocation-!cn']).toEqual([
             'https://1.1.1.1/dns-query#🚀 节点选择',
