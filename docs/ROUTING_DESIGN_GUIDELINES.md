@@ -1,7 +1,7 @@
 ---
 title: Routing & Client UX Design Guidelines
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-17
 type: architecture
 status: active
 tags: [misub, guidelines, first-principles, occams-razor, ruleset, proxy-groups, ux]
@@ -31,7 +31,7 @@ tags: [misub, guidelines, first-principles, occams-razor, ruleset, proxy-groups,
 | :--- | :--- | :--- |
 | **1. 总控调度** | `🚀 节点选择`、`♻️ 自动选择`、`🔯 故障转移` | 客户端日常交互入口：手动指定、低延迟自动切换、异常自动兜底。 |
 | **2. 地域节点组** | `🇭🇰 香港节点`、`🇹🇼 台湾节点`、`🇯🇵 日本节点`、`🇸🇬 新加坡节点`、`🇺🇸 美国节点`、`🇰🇷 韩国节点`、`🇬🇧 英国节点`、`🇩🇪 德国节点`、`🇫🇷 法国节点`、`🇨🇦 加拿大节点`、`🌍 其他地区` | 用户对网络物理归属、延迟和地区解锁最直观的心智模型。 |
-| **3. 存在硬风控刚需的功能组** | `🤖 人工智能` | **硬性地域与风控刚需**：ChatGPT / Gemini / Claude 严格封禁香港出口且对 IP 漂移敏感，必须独立固定走 `日本 -> 韩国 -> 美国 -> 台湾` 粘性非港出口。 |
+| **3. 需要独立选择地区的功能组** | `🤖 人工智能` | AI 与 Google 默认跟随 `🚀 节点选择`。需要固定地区时，用户可单独选择日本、美国、韩国、台湾或新加坡。地区列表是手动选项，不是自动故障转移顺序。 |
 | **4. 基础分流收口** | `🇨🇳 国内直连`、`🛑 广告拦截`、`🐟 兜底` | 约定俗成的核心边界：明确国内流量直连、去广告可开关、未知境外流量安全兜底。 |
 
 ### 明确禁止的冗余模式
@@ -69,4 +69,4 @@ tags: [misub, guidelines, first-principles, occams-razor, ruleset, proxy-groups,
    * 若“不会出错” $\rightarrow$ **禁止新增策略组**。
 2. **后台化**：能不能通过 `ruleset`、`custom-direct.list`、`safe-dns.js` 或节点 `exclude` 正则在后台悄无声息解决，而不让用户操心？
    * 若“能” $\rightarrow$ **放后台处理，不暴露给前台**。
-3. **零回归**：修改后是否已补齐或跑通 `npm run test:run` 与 `rule-watchdog` 回归断言（国内 App 不误杀、广告有效拦截、AI 稳定非港出口）？
+3. **零回归**：是否已补齐或跑通 `npm run test:run` 与 `rule-watchdog` 回归断言（国内 App 不误杀、广告有效拦截、AI 与 Google 命中同一策略组）？

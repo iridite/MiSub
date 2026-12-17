@@ -4,7 +4,7 @@
     {
       "id": "mrs-cn-core",
       "name": "桌面端 · 完整 MRS",
-      "description": "桌面端（Option 1B）：Apple/私有/极简直连优先于 AWAvenue Only.Ads；AI+Google 走日本粘性出口；Telegram 走新加坡粘性出口；MetaCubeX bytedance/cn 自动兜底国内直连。",
+      "description": "桌面端（Option 1B）：Apple/私有/极简直连优先于 AWAvenue Only.Ads；AI 和 Google 默认跟随节点选择，可单独指定地区；Telegram 跟随节点选择；MetaCubeX bytedance/cn 自动兜底国内直连。",
       "file": "mrs-cn-core.ini",
       "enabled": true,
       "createdAt": "2026-10-22T09:05:42.945Z"
