@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { reactive } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,8 +41,9 @@ import { useDataStore } from '../../src/stores/useDataStore.js';
 
 const scrollSpy = vi.fn();
 const mountedWrappers = [];
-afterEach(() => {
+afterEach(async () => {
     mountedWrappers.splice(0).forEach((wrapper) => wrapper.unmount());
+    await flushPromises();
 });
 
 function mountView() {

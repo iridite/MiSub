@@ -206,6 +206,7 @@
         </Modal>
 
         <NodePreviewModal
+            v-if="showNodePreviewModal"
             :show="showNodePreviewModal"
             :subscription-id="null"
             :subscription-name="''"

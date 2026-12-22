@@ -718,6 +718,7 @@
 
     <!-- Node preview modal -->
     <NodePreviewModal
+        v-if="showNodePreviewModal"
         :show="showNodePreviewModal"
         :subscription-id="previewSubscriptionId"
         :subscription-name="previewSubscriptionName"
