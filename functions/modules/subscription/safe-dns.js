@@ -215,6 +215,7 @@ export const DEFAULT_DNS_CONFIG = {
     'nameserver-policy': {
         'geosite:private': [...DEFAULT_DNS_POLICY.domestic],
         'geosite:cn': [...DEFAULT_DNS_POLICY.domesticEncrypted],
+        'geosite:bytedance': [...DEFAULT_DNS_POLICY.domesticEncrypted],
         'geosite:geolocation-!cn': DEFAULT_DNS_POLICY.foreign.map((value) =>
             withProxy(value, DNS_PROXY_GROUP)
         ),
@@ -329,6 +330,7 @@ export function resolveSafeDnsConfig(raw, options = {}) {
     dns['nameserver-policy'] = {
         'geosite:private': [...policy.domestic],
         'geosite:cn': [...policy.domesticEncrypted],
+        'geosite:bytedance': [...policy.domesticEncrypted],
         ...options.subscriptionDnsPolicies?.reduce((acc, item) => {
             if (item && item.policy && isObject(item.policy)) {
                 Object.assign(acc, item.policy);
