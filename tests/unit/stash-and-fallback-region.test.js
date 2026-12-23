@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import yaml from 'js-yaml';
 import { renderClashFromIniTemplate } from '../../functions/modules/subscription/template-pipeline.js';
@@ -205,4 +207,94 @@ describe('fallback regional expansion and Stash output sanitization', () => {
         expect(parsed.dns.listen).toBeUndefined();
         expect(parsed.dns.nameserver.every((item) => !item.includes('#'))).toBe(true);
     });
+
+    it('omits redundant filter regex when Clash proxy-group proxies are statically expanded', () => {
+        const rendered = renderClashFromIniTemplate(SAMPLE_INI_TEMPLATE, {
+            nodeList: SAMPLE_NODE_LIST,
+            isMeta: true,
+            isStash: false,
+            customDnsOverride: SAMPLE_EXPLICIT_DNS_OVERRIDE,
+        });
+        const parsed = yaml.load(rendered);
+        const jpGroup = parsed['proxy-groups'].find((g) => g.name === '🇯🇵 日本节点');
+        const autoGroup = parsed['proxy-groups'].find((g) => g.name === '♻️ 自动选择');
+
+        expect(jpGroup.proxies).toEqual(['🇯🇵Japan 01']);
+        expect(jpGroup.filter).toBeUndefined();
+        expect(autoGroup.proxies.length).toBeGreaterThan(0);
+        expect(autoGroup.filter).toBeUndefined();
+    });
+
+    it.each(['mrs-cn-core.ini', 'mrs-cn-lite.ini'])(
+        'renders production template %s with fast region failover, purified auto-select, and no redundant filter',
+        (filename) => {
+            const templatePath = path.resolve(
+                process.cwd(),
+                'config/production-templates',
+                filename
+            );
+            const iniText = fs.readFileSync(templatePath, 'utf8');
+            const nodeList = [
+                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.1:443#🇭🇰 香港 1',
+                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.2:443#🇨🇳 台湾 1',
+                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.3:443#🇸🇬 新加坡 1',
+                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.4:443#🇯🇵 日本 1',
+                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.5:443#🇰🇷 韩国 ISP 1',
+                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.6:443#🇺🇸 美国 1',
+                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.7:443#🇷🇺 俄罗斯',
+            ].join('\n');
+
+            const rendered = renderClashFromIniTemplate(iniText, {
+                nodeList,
+                isMeta: true,
+                isStash: false,
+                customDnsOverride: SAMPLE_EXPLICIT_DNS_OVERRIDE,
+            });
+            const parsed = yaml.load(rendered);
+            const byName = new Map(parsed['proxy-groups'].map((g) => [g.name, g]));
+
+            const selectGroup = byName.get('🚀 节点选择');
+            expect(selectGroup.proxies.slice(0, 2)).toEqual(['🔯 故障转移', '♻️ 自动选择']);
+
+            const autoGroup = byName.get('♻️ 自动选择');
+            expect(autoGroup.url).toBe('https://www.google.com/generate_204');
+            expect(autoGroup.interval).toBe(120);
+            expect(autoGroup.tolerance).toBe(50);
+            expect(autoGroup.filter).toBeUndefined();
+            expect(autoGroup.proxies).toEqual([
+                '🇨🇳 台湾 1',
+                '🇸🇬 新加坡 1',
+                '🇯🇵 日本 1',
+                '🇰🇷 韩国 ISP 1',
+                '🇺🇸 美国 1',
+            ]);
+
+            const failoverGroup = byName.get('🔯 故障转移');
+            expect(failoverGroup.proxies).toEqual([
+                '♻️ 自动选择',
+                '🇹🇼 台湾节点',
+                '🇸🇬 新加坡节点',
+                '🇯🇵 日本节点',
+                '🇺🇸 美国节点',
+            ]);
+            expect(failoverGroup.interval).toBe(60);
+
+            for (const regionName of [
+                '🇭🇰 香港节点',
+                '🇹🇼 台湾节点',
+                '🇯🇵 日本节点',
+                '🇸🇬 新加坡节点',
+                '🇺🇸 美国节点',
+                '🇰🇷 韩国节点',
+                '🌍 其他地区',
+            ]) {
+                const group = byName.get(regionName);
+                expect(group, `${regionName} should exist`).toBeTruthy();
+                expect(group.type).toBe('fallback');
+                expect(group.url).toBe('https://www.google.com/generate_204');
+                expect(group.interval).toBe(60);
+                expect(group.filter).toBeUndefined();
+            }
+        }
+    );
 });

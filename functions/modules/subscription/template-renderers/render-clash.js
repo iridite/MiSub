@@ -277,12 +277,15 @@ export function renderClashFromTemplateModel(model) {
                     (Array.isArray(group.filters) && group.filters.length > 0)
             )
             .map((group) => {
+                const proxies = filterAutoSelectMembers(group);
                 return {
                     name: group.name,
                     type: mapGroupType(group.type),
-                    proxies: filterAutoSelectMembers(group),
+                    proxies,
                     filter:
-                        Array.isArray(group.filters) && group.filters.length > 0
+                        proxies.length === 0 &&
+                        Array.isArray(group.filters) &&
+                        group.filters.length > 0
                             ? group.filters.join('|')
                             : undefined,
                     ...group.options,
