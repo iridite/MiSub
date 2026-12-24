@@ -226,8 +226,9 @@ describe('fallback regional expansion and Stash output sanitization', () => {
     });
 
     it.each(['mrs-cn-core.ini', 'mrs-cn-lite.ini'])(
-        'renders production template %s with fast region failover, purified auto-select, and no redundant filter',
+        'renders production template %s with resilient fallback, AS138997 exclusions, and no redundant filter',
         (filename) => {
+            const isCore = filename === 'mrs-cn-core.ini';
             const templatePath = path.resolve(
                 process.cwd(),
                 'config/production-templates',
@@ -238,10 +239,12 @@ describe('fallback regional expansion and Stash output sanitization', () => {
                 'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.1:443#🇭🇰 香港 1',
                 'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.2:443#🇨🇳 台湾 1',
                 'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.3:443#🇸🇬 新加坡 1',
-                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.4:443#🇯🇵 日本 1',
-                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.5:443#🇰🇷 韩国 ISP 1',
-                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.6:443#🇺🇸 美国 1',
-                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.7:443#🇷🇺 俄罗斯',
+                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.4:443#🇸🇬 新加坡 2',
+                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.5:443#🇯🇵 日本 1',
+                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.6:443#🇯🇵 日本 2',
+                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.7:443#🇰🇷 韩国 ISP 1',
+                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.8:443#🇺🇸 美国 1',
+                'ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@1.1.1.9:443#🇷🇺 俄罗斯',
             ].join('\n');
 
             const rendered = renderClashFromIniTemplate(iniText, {
@@ -251,6 +254,13 @@ describe('fallback regional expansion and Stash output sanitization', () => {
                 customDnsOverride: SAMPLE_EXPLICIT_DNS_OVERRIDE,
             });
             const parsed = yaml.load(rendered);
+            expect(parsed['keep-alive-idle']).toBe(15);
+            expect(parsed['keep-alive-interval']).toBe(15);
+            expect(parsed['disable-keep-alive']).toBe(false);
+            expect(parsed['geo-auto-update']).toBe(true);
+            expect(parsed['geo-update-interval']).toBe(6);
+            expect(parsed['rule-providers'].private.interval).toBe(10800);
+
             const byName = new Map(parsed['proxy-groups'].map((g) => [g.name, g]));
 
             const selectGroup = byName.get('🚀 节点选择');
@@ -258,13 +268,17 @@ describe('fallback regional expansion and Stash output sanitization', () => {
 
             const autoGroup = byName.get('♻️ 自动选择');
             expect(autoGroup.url).toBe('https://www.google.com/generate_204');
-            expect(autoGroup.interval).toBe(120);
+            expect(autoGroup.interval).toBe(isCore ? 60 : 120);
             expect(autoGroup.tolerance).toBe(50);
+            expect(autoGroup.timeout).toBe(3000);
+            expect(autoGroup['max-failed-times']).toBe(2);
+            expect(autoGroup['expected-status']).toBe(204);
+            expect(autoGroup.lazy).toBe(false);
             expect(autoGroup.filter).toBeUndefined();
             expect(autoGroup.proxies).toEqual([
                 '🇨🇳 台湾 1',
-                '🇸🇬 新加坡 1',
-                '🇯🇵 日本 1',
+                '🇸🇬 新加坡 2',
+                '🇯🇵 日本 2',
                 '🇰🇷 韩国 ISP 1',
                 '🇺🇸 美国 1',
             ]);
@@ -273,11 +287,19 @@ describe('fallback regional expansion and Stash output sanitization', () => {
             expect(failoverGroup.proxies).toEqual([
                 '♻️ 自动选择',
                 '🇹🇼 台湾节点',
+                '🇰🇷 韩国节点',
                 '🇸🇬 新加坡节点',
                 '🇯🇵 日本节点',
                 '🇺🇸 美国节点',
             ]);
-            expect(failoverGroup.interval).toBe(60);
+            expect(failoverGroup.interval).toBe(isCore ? 30 : 60);
+            expect(failoverGroup.timeout).toBe(3000);
+            expect(failoverGroup['max-failed-times']).toBe(2);
+            expect(failoverGroup['expected-status']).toBe(204);
+            expect(failoverGroup.lazy).toBe(false);
+
+            expect(byName.get('🇯🇵 日本节点').proxies).toEqual(['🇯🇵 日本 2']);
+            expect(byName.get('🇸🇬 新加坡节点').proxies).toEqual(['🇸🇬 新加坡 2']);
 
             for (const regionName of [
                 '🇭🇰 香港节点',
@@ -292,9 +314,28 @@ describe('fallback regional expansion and Stash output sanitization', () => {
                 expect(group, `${regionName} should exist`).toBeTruthy();
                 expect(group.type).toBe('fallback');
                 expect(group.url).toBe('https://www.google.com/generate_204');
-                expect(group.interval).toBe(60);
+                expect(group.timeout).toBe(3000);
+                expect(group['max-failed-times']).toBe(2);
+                expect(group['expected-status']).toBe(204);
+                expect(group.lazy).toBe(!isCore);
                 expect(group.filter).toBeUndefined();
             }
+
+            // Ensure Stash strips Mihomo-only keys cleanly
+            const stashParsed = yaml.load(
+                renderClashFromIniTemplate(iniText, {
+                    nodeList,
+                    isMeta: true,
+                    isStash: true,
+                    customDnsOverride: SAMPLE_EXPLICIT_DNS_OVERRIDE,
+                })
+            );
+            expect(stashParsed['keep-alive-idle']).toBeUndefined();
+            expect(stashParsed['geo-auto-update']).toBeUndefined();
+            const stashFailover = stashParsed['proxy-groups'].find((g) => g.name === '🔯 故障转移');
+            expect(stashFailover['max-failed-times']).toBeUndefined();
+            expect(stashFailover['expected-status']).toBeUndefined();
+            expect(stashFailover.timeout).toBe(3000);
         }
     );
 });

@@ -148,6 +148,22 @@ function parseAclProxyGroupLine(line) {
         }
         if (part === ',') continue;
 
+        const optMatch = part.match(
+            /^(timeout|max-failed-times|interval|tolerance|expected-status|lazy)=(.+)$/i
+        );
+        if (optMatch) {
+            const key = optMatch[1].toLowerCase();
+            const rawVal = optMatch[2].trim();
+            if (key === 'lazy') {
+                options.lazy = /^(true|1|yes)$/i.test(rawVal);
+            } else if (key === 'expected-status') {
+                options['expected-status'] = /^\d+$/.test(rawVal) ? Number(rawVal) : rawVal;
+            } else if (/^\d+$/.test(rawVal)) {
+                options[key] = Number(rawVal);
+            }
+            continue;
+        }
+
         // 兜底：如果既不是特殊的 [] 开头也不是已知格式，尝试作为成员或正则识别
         if (part && !part.includes('=')) {
             // 如果包含正则特殊字符，视为过滤器

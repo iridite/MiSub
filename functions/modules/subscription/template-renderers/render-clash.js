@@ -237,8 +237,8 @@ export function renderClashFromTemplateModel(model) {
             url: providerUrl,
             path: `./ruleset/${providerName}.${usesTextList ? 'list' : usesMrs ? 'mrs' : 'yaml'}`,
             ...(providerUrl.startsWith(`${MISUB_MRS_BASE}/`) ? { proxy: 'DIRECT' } : {}),
-            // 6 小时刷新：上游规则集按天以上更新，一天一次会让新增的国内域名/广告域名滞后。
-            interval: 21600,
+            // 3 小时刷新：加速上游域名/IP 规则与归属变化同步。
+            interval: 10800,
             ...(usesTextList ? { format: 'text' } : {}),
             ...(usesMrs ? { format: 'mrs' } : {}),
         };
@@ -259,6 +259,13 @@ export function renderClashFromTemplateModel(model) {
                   'tcp-concurrent': true,
                   // url-test 延迟只算握手与首字节，不把 TLS/握手差异算进排名，节点排序才是可比的。
                   'unified-delay': true,
+                  // 内网/多跳 NAT 抖动时主动保活并尽快识别半开死连接，避免静默断流。
+                  'keep-alive-idle': 15,
+                  'keep-alive-interval': 15,
+                  'disable-keep-alive': false,
+                  // 定期自动更新本地 GeoIP/GeoSite/ASN 库（每 6 小时）。
+                  'geo-auto-update': true,
+                  'geo-update-interval': 6,
               }),
         mode: 'rule',
         'log-level': 'info',
@@ -278,6 +285,11 @@ export function renderClashFromTemplateModel(model) {
             )
             .map((group) => {
                 const proxies = filterAutoSelectMembers(group);
+                const groupOptions = { ...group.options };
+                if (isStash) {
+                    delete groupOptions['max-failed-times'];
+                    delete groupOptions['expected-status'];
+                }
                 return {
                     name: group.name,
                     type: mapGroupType(group.type),
@@ -288,7 +300,7 @@ export function renderClashFromTemplateModel(model) {
                         group.filters.length > 0
                             ? group.filters.join('|')
                             : undefined,
-                    ...group.options,
+                    ...groupOptions,
                 };
             }),
         'rule-providers': Object.keys(ruleProviders).length > 0 ? ruleProviders : undefined,
